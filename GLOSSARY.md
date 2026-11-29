@@ -2,7 +2,8 @@
 
 The words elenchus uses for a multi-pass, cross-vendor review of a pull request. A repository
 that adopts elenchus can keep its own words and map them to these in its own glossary. The
-commands and the rules `check` applies are described in the [README](README.md).
+commands, the rules `check` applies and the exact gate conditions are described in the
+[README](README.md).
 
 ## Passes
 
@@ -15,8 +16,8 @@ One step of a **review**, taken by one **seat**. Each repository chooses its own
 glossary names passes by their role, not their number.
 
 **Brief**:
-A pass in which the **lead** tells the next seat what to check, without handing it earlier
-conclusions.
+A pass in which the **lead** tells the next seat what to check. A brief for a **cold review**
+leaves out earlier conclusions.
 
 **Cold review**:
 A pass in which a **reviewer** that saw none of the build and none of the earlier conclusions
@@ -24,7 +25,8 @@ reads the change and reports **findings**.
 _Avoid_: cold read
 
 **Rebuttal**:
-A pass in which the **builder** gives each **finding** a **disposition** and fixes what it accepts.
+A pass in which the **builder** answers the **findings**, usually by recording a **disposition**
+for each and fixing what it accepts.
 
 **Synthesis**:
 A pass in which the **lead** says which **findings** stand and gives the **verdict**.
@@ -39,20 +41,26 @@ A pass in which the **executor** applies the **ruling**.
 ## Seats and people
 
 **Seat**:
-A role in a **review**, such as **lead**, **reviewer**, **builder** or **executor**. For each
-**pass**, one agent session takes the seat.
+A role in a **review**, such as **lead**, **reviewer**, **builder** or **executor**. For each pass
+an agent runs, one agent session takes the seat; a pass whose **seat kind** is none is a person's.
 _Avoid_: session, for the seat itself (the session is what fills it)
 
 **Seat kind**:
 What a seat may do in its pass: push commits (writing), only read (read-only), or nothing,
 because the pass is a person's (none).
 
+**Open seat**:
+A seat whose clone has been prepared for a pass that has no valid **seat record** yet.
+
 **Vendor**:
-A company whose agents take seats, known by its runtimes and commit identities. The build and
-the review come from different vendors, so no model grades its own work.
+A company whose agents take seats, known by its runtimes and commit identities. People choose
+different vendors for the build and the cold review, so no model grades its own work; that
+separation is a review practice, not a configuration setting.
 
 **Route**:
-The runtime, model and effort chosen for a **seat**, with who recommended and who confirmed it.
+The runtime, model and effort chosen for a **seat**, with who recommended and who confirmed it. A
+record carries what was requested and what was observed, with the observation's source, and may
+name the next route.
 
 **Lead**:
 The seat that writes the **briefs** and the **synthesis**.
@@ -89,26 +97,31 @@ The record that speaks for a pass now: its latest valid record, after any **re-r
 **correction**.
 
 **Re-read**:
-A later record of the same **pass**, made at a later commit because the head moved.
+A later record of the same **pass**, marked as a re-read, made because the head moved. Its output
+advances from that pass's earlier output, and its input may start after the previous pass's
+output rather than exactly at it.
 
 **Correction**:
-A later record at the same input and output commits, which replaces the **standing record** in
-its place.
+An unmarked repeat of a pass at the same input and output commits, under schema v1.2, which
+replaces the **standing record** in its place. It is accepted only while no later configured pass
+has a record; after that, a repeat must be a **re-read**.
 
 **SHA chain**:
-The line of commits a review's records describe, in which each pass starts from the commit where
-the previous recorded pass ended.
+The line of commits a review's records describe. Each pass starts from the commit where the
+previous recorded pass ended, except a **re-read**, which may start later in the same history.
 
 **Reviewed boundary**:
-The commit where the **standing record** of the re-read pass ended. A commit after it needs an
-**allowed change** shape or a **re-read**.
+The output commit of the **standing record** of the configured re-read pass, which exists from
+that pass's first record. A commit after it needs an **allowed change** shape or a **re-read**.
 
 **Coverage**:
-A record's account of which changed paths its seat reviewed and which it skipped, checked
-against the **manifest**.
+A record's account of the changed paths: how many its seat reviewed and which it skipped,
+optionally naming each reviewed path. A pass marked for coverage must account for every path in
+the diff.
 
 **Manifest**:
-The list of changed paths a seat must account for in its **coverage**.
+The list of changed paths written when a seat is prepared. Reviewed paths a record names must
+match it without gaps or overlap.
 
 **Stamp**:
 The note of a seat's **route** and expected starting commit, written when the seat is prepared.
@@ -116,31 +129,41 @@ The note of a seat's **route** and expected starting commit, written when the se
 ## Findings
 
 **Finding**:
-One problem a seat reports, with an id, a **severity**, a **status** and the lines it concerns.
+One problem a seat reports, with an id, a **severity** and a **status**, and the lines it concerns
+when it has a location.
 
 **Severity**:
-How much a **finding** matters: blocking (it must be fixed or killed before the merge),
-should-fix, or note.
+How much a **finding** matters: blocking, should-fix or note. A finding that is blocking in the
+standing **synthesis** or the **ruling** after it must be fixed or killed before the **gate**
+holds.
 
 **Disposition**:
-The **builder**'s answer to a finding in the **rebuttal**: accept, contest, or accept the
-observation but contest its severity.
+The **builder**'s answer to a finding, when the **rebuttal** records one: accept, contest, or
+accept the observation but contest its severity.
 
 **Status**:
-Where a **finding** stands: open, fixed, contested, or killed (shown not to hold, so it closes
-without a fix).
+Where a **finding** stands: open, fixed, contested, or killed (closed without a fix by a review
+decision, for example because it was disproved). Its effective status comes from the **ruling**
+when the ruling names it, and otherwise from the **synthesis**.
+
+**Finding flow**:
+The configured path findings travel: the **opener**, the **carrying passes** and the **ruling**.
 
 **Opener**:
-The pass whose **findings** start the list that later passes carry.
+The pass whose **findings** start the finding flow.
 
 **Carrying pass**:
-A later pass that repeats the **opener**'s finding ids with their current status.
+A later pass configured to carry findings, which must repeat at least the **opener**'s finding
+ids. The standing synthesis also repeats the ids of its own earlier **rounds** and of rulings
+posted before it. The **ruling** is configured apart from the carrying passes, but its standing
+record also repeats the ids of its earlier rounds posted after that synthesis.
 
 **Round**:
-One carrying pass's **standing record**, together with the chain of records it replaces.
+One standing posting of the **synthesis** or the **ruling**, together with the corrections it
+replaces. Equal commits alone don't join a record to a round; a recorded replacement does.
 
 **Verdict**:
-A seat's one-line call on whether the pull request can merge.
+A seat's one-line conclusion about its pass, including a merge recommendation when it gives one.
 
 ## Merging
 
@@ -153,10 +176,13 @@ The success status elenchus posts, as the repository's GitHub App, when the **ga
 head.
 
 **Allowed change**:
-A commit after the **reviewed boundary** that needs no **re-read**: a change to configured paths,
-a version bump, a test's version substitution, or a clean merge from the base.
+A commit after the **reviewed boundary** that matches one of the shapes the gate accepts without a
+**re-read**: changes to configured paths, exact version-only changes, test version substitutions
+and some merges from the base. The README gives the exact shapes. The commit still needs green CI
+at the new head.
 
 **Release block**:
-The paste-ready text that merges the pull request at the reviewed head, tags the merge commit
-and pushes the tag, for the **maintainer** to run.
+The paste-ready text, prepared for the reviewed head, that merges the pull request, tags the merge
+commit and pushes the tag, for the **maintainer** to run. It holds the merge to that head only if
+the repository's merge template includes the head.
 _Avoid_: handoff block

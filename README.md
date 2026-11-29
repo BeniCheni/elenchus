@@ -2,13 +2,14 @@
 
 A controller for multi-pass, cross-vendor AI code review on GitHub.
 
-In a review run this way, each pass of a pull request's review is taken by its own agent
-session in a *seat*, the pass's role, routed to the vendor, model and effort chosen for it. Every
+In a review run this way, each agent-run pass of a pull request's review is taken by its own
+agent session in a *seat*, the pass's role, routed to the vendor, model and effort chosen for it.
+Every
 seat ends its pull-request comment with a *seat record*, a small JSON block saying what it was
 asked to run, what it actually ran, which commits it read and wrote, and what it found. elenchus
 reads those records back from GitHub, checks them against the repository's own rules, and says
-what the review needs next. The pull request is its only state. The words used here are defined
-in [GLOSSARY.md](GLOSSARY.md).
+what the review needs next. The pull request is its only state. The review terms used here are
+defined in [GLOSSARY.md](GLOSSARY.md).
 
 The name is Socrates' method: a claim stands only if it survives questioning. Here the claim is
 "this pull request was reviewed as routed", and the questions are asked of the records.
@@ -93,7 +94,7 @@ fields use all 40 hex digits.
 | --- | --- |
 | `elenchus status <pr>` | Where the review stands: each pass's record, output commit and comment, the next step, and, once every pass is recorded, whether the head still equals the last recorded output. `--json` for machines. |
 | `elenchus check <pr>` | Every rule, below. Prints `ok`, or one `FAIL`, `UNVERIFIED` or `NOTICE` line per problem. |
-| `elenchus prep <pr> <pass> --seat-keychain-service <name> [route flags]` | Makes the seat for the next pass: its own clone at the expected commit, its installs, a deny profile in the vendor's own format, a stamp of the route and a coverage manifest; then prints the line that launches it. `--root` moves the seats from `~/.elenchus/seats`. |
+| `elenchus prep <pr> <pass> --seat-keychain-service <name> [route flags]` | Prepares the seat's clone for the next pass, at the expected commit, with its installs, a deny profile in the vendor's own format, a stamp of the route and a coverage manifest; then prints the line that launches it. `--root` moves the seats from `~/.elenchus/seats`. |
 | `elenchus authorize <pr> [--dry-run] [--app-keychain-service <name>]` | Checks completeness, configured blockers, allowed head changes and required CI checks, then posts the success status as the configured App. Dry-run prints the decision. |
 | `elenchus handoff <pr>` | Prints a release block with the reviewed head, squash subject and body. The block reads the PR's merge commit after merging, fetches the base, and tags and pushes that commit before updating the local base branch. `--subject` overrides the changelog subject. |
 
@@ -111,7 +112,7 @@ that admitted each qualifying commit after the review.
 | `schema` | The record validates against its declared version. |
 | `pass` | The record names a configured pass. |
 | `pr` | The record names the pull request it is posted on. |
-| `sha-chain` | Each pass starts from the previous recorded pass's output, and every output is in the head's history. |
+| `sha-chain` | Each pass starts from the previous recorded pass's output (a re-read may start after it), and every output is in the head's history. |
 | `commits` | A writing pass lists exactly the commits it added. |
 | `route` | The observed model and effort are ones the configuration accepts for what was requested. |
 | `authors` | The record's runtime is a configured vendor, and its commits carry that vendor's identity. |
@@ -138,7 +139,8 @@ Only `authorize` checks whether the gate meets its configuration requirements.
 A same-SHA replacement under schema
 v1.2 must precede any standing
 record from a later configured pass. `authorize` reports accepted replacements with both
-comment IDs. Seats follow the configured vendor separation as a human review rule.
+comment IDs. People choose different vendors for the build and the cold review; that
+separation is a human review rule, not a configuration setting.
 
 A merged pull request is named in one line. Its base is the merge commit's first parent when
 available, and range rules are skipped. A comparison with 300 or more files uses the merge
