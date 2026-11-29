@@ -3,7 +3,8 @@
 The words elenchus uses for a multi-pass, cross-vendor review of a pull request. A repository
 that adopts elenchus can keep its own words and map them to these in its own glossary. The
 commands, the rules `check` applies and the exact gate conditions are described in the
-[README](README.md).
+[README](README.md), which also explains rejected records, retries and escalation, stale rulings,
+and the gate's context, required checks and unverified blockers.
 
 ## Passes
 
@@ -50,7 +51,8 @@ What a seat may do in its pass: push commits (writing), only read (read-only), o
 because the pass is a person's (none).
 
 **Open seat**:
-A seat whose clone has been prepared for a pass that has no valid **seat record** yet.
+A seat whose directory exists for a pass that has no valid **seat record** yet, whether or not its
+preparation finished.
 
 **Vendor**:
 A company whose agents take seats, known by its runtimes and commit identities. People choose
@@ -59,8 +61,8 @@ separation is a review practice, not a configuration setting.
 
 **Route**:
 The runtime, model and effort chosen for a **seat**, with who recommended and who confirmed it. A
-record carries what was requested and what was observed, with the observation's source, and may
-name the next route.
+record carries what was requested and what was observed, with the observation's source when
+given; the source is required when the observed value is null. A record may name the next route.
 
 **Lead**:
 The seat that writes the **briefs** and the **synthesis**.
@@ -112,7 +114,7 @@ previous recorded pass ended, except a **re-read**, which may start later in the
 
 **Reviewed boundary**:
 The output commit of the **standing record** of the configured re-read pass, which exists from
-that pass's first record. A commit after it needs an **allowed change** shape or a **re-read**.
+that pass's first valid record. A commit after it needs an **allowed change** shape or a **re-read**.
 
 **Coverage**:
 A record's account of the changed paths: how many its seat reviewed and which it skipped,
@@ -120,8 +122,9 @@ optionally naming each reviewed path. A pass marked for coverage must account fo
 the diff.
 
 **Manifest**:
-The list of changed paths written when a seat is prepared. Reviewed paths a record names must
-match it without gaps or overlap.
+The list of paths changed at a record's input commit. A record accounts for it across its reviewed
+and skipped paths, without gaps or overlap. Preparing a seat writes a copy, and `check` can rebuild
+it.
 
 **Stamp**:
 The note of a seat's **route** and expected starting commit, written when the seat is prepared.
@@ -129,8 +132,8 @@ The note of a seat's **route** and expected starting commit, written when the se
 ## Findings
 
 **Finding**:
-One problem a seat reports, with an id, a **severity** and a **status**, and the lines it concerns
-when it has a location.
+One problem a seat reports, with an id, a **severity** and a **status**. It may include a path and
+source lines.
 
 **Severity**:
 How much a **finding** matters: blocking, should-fix or note. A finding that is blocking in the
@@ -143,11 +146,14 @@ accept the observation but contest its severity.
 
 **Status**:
 Where a **finding** stands: open, fixed, contested, or killed (closed without a fix by a review
-decision, for example because it was disproved). Its effective status comes from the **ruling**
-when the ruling names it, and otherwise from the **synthesis**.
+decision, for example because it was disproved). Its effective status comes from the standing
+**ruling** when that ruling follows the standing **synthesis** and names the finding, and otherwise
+from the synthesis.
 
 **Finding flow**:
-The configured path findings travel: the **opener**, the **carrying passes** and the **ruling**.
+The configured path findings travel: the **opener**, its ordered list of **carrying passes**
+(which may be empty), and an optional **ruling** pass. Authorization needs at least one carrying
+pass and a ruling.
 
 **Opener**:
 The pass whose **findings** start the finding flow.
@@ -159,11 +165,11 @@ posted before it. The **ruling** is configured apart from the carrying passes, b
 record also repeats the ids of its earlier rounds posted after that synthesis.
 
 **Round**:
-One standing posting of the **synthesis** or the **ruling**, together with the corrections it
-replaces. Equal commits alone don't join a record to a round; a recorded replacement does.
+One standing posting of the **synthesis** or the **ruling**, together with every posting in its
+replacement chain, including the original. Equal commits alone don't join a record to a round; a recorded replacement does.
 
 **Verdict**:
-A seat's one-line conclusion about its pass, including a merge recommendation when it gives one.
+A seat's conclusion about its pass, usually one line, including a merge recommendation when it gives one.
 
 ## Merging
 

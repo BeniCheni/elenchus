@@ -8,8 +8,8 @@ Every
 seat ends its pull-request comment with a *seat record*, a small JSON block saying what it was
 asked to run, what it actually ran, which commits it read and wrote, and what it found. elenchus
 reads those records back from GitHub, checks them against the repository's own rules, and says
-what the review needs next. The pull request is its only state. The review terms used here are
-defined in [GLOSSARY.md](GLOSSARY.md).
+what the review needs next. The pull request is its only state. See [GLOSSARY.md](GLOSSARY.md) for
+the review terminology.
 
 The name is Socrates' method: a claim stands only if it survives questioning. Here the claim is
 "this pull request was reviewed as routed", and the questions are asked of the records.
@@ -49,7 +49,7 @@ A **seat record** is the last fenced `json` block of a pull-request comment, val
 [`schema/seat-record-1.2.json`](schema/seat-record-1.2.json) when it declares
 `schema_version: "1.2"`. Records without that field use the preserved
 [`v1.1 schema`](schema/seat-record-1.1.json). Model and effort each carry what
-was requested and what was observed, with the observation's source; an observed value the seat
+was requested and what was observed, with the observation's source when given; an observed value the seat
 cannot see is `null` with the source `"not reported"`, never a copy of the request.
 
 ```json
@@ -118,7 +118,7 @@ that admitted each qualifying commit after the review.
 | `authors` | The record's runtime is a configured vendor, and its commits carry that vendor's identity. |
 | `posted_by` | The record's `posted_by` is the comment's author. |
 | `retries` | A rejected record goes back to its seat, and is escalated to a person past `retry_cap` failed attempts; a record's `retries` matches the failures its comments show. |
-| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. Each carrier's standing record and the chain of records it replaces are one round. |
+| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. The standing synthesis or ruling and every record in its replacement chain, the original included, are one round. |
 | `coverage` | For passes marked `coverage`, the record accounts for every path in the diff. Named reviewed paths must match the manifest without gaps or overlap. |
 | `head` | Commits after the last review fall within the configured allowed set or need a re-read. |
 | `ci` | When the head has moved past the reviewed boundary, each configured check is successful at that head and comes from its required App when pinned. |
