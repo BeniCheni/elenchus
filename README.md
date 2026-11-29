@@ -2,12 +2,13 @@
 
 A controller for multi-pass, cross-vendor AI code review on GitHub.
 
-In a review run this way, each pass of a pull request's review is its own agent session, a
-*seat*, routed to the vendor, model and effort chosen for it. Every
+In a review run this way, each pass of a pull request's review is taken by its own agent
+session in a *seat*, the pass's role, routed to the vendor, model and effort chosen for it. Every
 seat ends its pull-request comment with a *seat record*, a small JSON block saying what it was
 asked to run, what it actually ran, which commits it read and wrote, and what it found. elenchus
 reads those records back from GitHub, checks them against the repository's own rules, and says
-what the review needs next. The pull request is its only state.
+what the review needs next. The pull request is its only state. The words used here are defined
+in [GLOSSARY.md](GLOSSARY.md).
 
 The name is Socrates' method: a claim stands only if it survives questioning. Here the claim is
 "this pull request was reviewed as routed", and the questions are asked of the records.
@@ -36,11 +37,11 @@ The seven passes below are one example.
 | `1.5` | brief the rebuttal | read-only |
 | `2` | rebuttal: the builder answers or fixes each finding | writing |
 | `2.5` | synthesis: what stands, covering every changed path | read-only |
-| `3` | a person rules on what is left | none |
+| `3` | ruling: the maintainer decides what is left | none |
 | `exec` | an executor applies the rulings | writing |
 
 A writing seat may push commits to the pull request; a read-only seat is launched to read
-only; a pass with no seat is a person's. The build and the review are meant to come from different vendors, so no
+only; a pass whose seat kind is `none` is a person's. The build and the review are meant to come from different vendors, so no
 model grades its own work.
 
 A **seat record** is the last fenced `json` block of a pull-request comment, validated against
@@ -137,7 +138,7 @@ Only `authorize` checks whether the gate meets its configuration requirements.
 A same-SHA replacement under schema
 v1.2 must precede any standing
 record from a later configured pass. `authorize` reports accepted replacements with both
-comment IDs. Seats follow the roster's vendor separation as a human review rule.
+comment IDs. Seats follow the configured vendor separation as a human review rule.
 
 A merged pull request is named in one line. Its base is the merge commit's first parent when
 available, and range rules are skipped. A comparison with 300 or more files uses the merge
@@ -312,7 +313,8 @@ requires the configured App's review status. The seat token has its own reposito
   It refuses redirects. All other reads use the GET-only client.
 - **git.** git runs only through an allowlist of `prep`'s exact invocations in `src/git.ts`, with
   hooks turned off. The only other program `prep` runs is `npm ci`.
-- **Releases.** `handoff` prints the merge, tag and push for a person to run.
+- **Releases.** `handoff` prints the release block, the merge, tag and push for the
+  maintainer to run.
 
 Two limits to know. The deny profiles `prep` writes are seatbelts that stop the direct forms,
 not a guarantee: they miss a +refspec push such as `git push origin +HEAD:main`, `--force` after
