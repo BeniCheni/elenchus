@@ -58,9 +58,9 @@ is the pass that re-reads the head when it moves.
 
 **The pre-read.** On a sensitive pull request that Claude builds, a fresh Claude Code session, not
 the builder's or the Planner's and on a different model from the builder's, reads the build before
-the brief is written, and the builder fixes what it accepts. It is part of the build, not a review pass. It posts nothing on the pull request
-and writes no record; its findings reach only the builder, never the brief or the reviewer; and it
-does not count as a cold review.
+the brief is written, and the builder fixes what it accepts. It is part of the build, not a
+review pass. It posts nothing on the pull request and writes no record; its findings reach only
+the builder, never the brief or the reviewer; and it does not count as a cold review.
 
 **Rounds.** A pull request gets at most two rebuttal rounds. On a sensitive pull request the
 synthesis re-reads each round's fix commits; on a docs or code pull request the cold reviewer
