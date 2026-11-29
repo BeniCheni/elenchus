@@ -13,8 +13,8 @@ lowers it.
 | Tier | Paths | Builder | Review |
 | --- | --- | --- | --- |
 | Docs | `README.md`, `GLOSSARY.md`, `LICENSE` | Claude Code, `claude-sonnet-5-5` | One cold review by Codex. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
-| Code | Anything in neither other tier | Claude Code, `claude-opus-5-5` | One report-only cold review by Codex. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
-| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-opus-5-5` | A pre-read, then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. |
+| Code | Anything in neither other tier | Claude Code, `claude-fable-5-2` | One report-only cold review by Codex. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
+| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read, then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. |
 
 Claude builds every tier by default. Codex builds a pull request when Beni routes it there, as for
 the Codex runner, since no vendor reviews its own launcher. Cursor and Grok hold no seat; adding
@@ -24,11 +24,20 @@ one needs Beni's ruling.
 
 Codex's quota is the scarcer of the two. Codex spends it only on the reads that independence
 needs, and spends its most capable model, `gpt-6.2-astra`, only on the cold review of a sensitive
-pull request. Claude's larger quota takes the builds, the pre-read and the execution.
+pull request. Claude's larger quota takes the builds, the pre-read and the execution, and Claude's
+most capable model, `claude-fable-5-2`, builds every code and sensitive pull request.
 
-Effort follows from that. A Claude seat runs at `high`, and at `xhigh` for a build, a cold review
-or a synthesis on a sensitive pull request. A Codex seat runs at `high`, except the cold review of
-a sensitive pull request, at `xhigh`. `xhigh` is the cap: no seat runs deeper.
+Effort follows from that. A Claude seat runs at `high`, and at `xhigh` for the pre-read and for a
+cold review or a synthesis on a sensitive pull request; a `claude-fable-5-2` build runs at `high`.
+A Codex seat runs at `high`, except the cold review of a sensitive pull request, at `xhigh`.
+`xhigh` is the cap: no seat runs deeper.
+
+**The Fable share.** `claude-fable-5-2` draws on a share of Claude's quota that keel's and
+Kickoff's cold reviews also use, and an elenchus seat yields to them. Before a build starts on
+`claude-fable-5-2`, the Planner checks that share in Claude Code's `/status`. If it is short, Beni
+may start that pull request on `claude-opus-5-5` at `xhigh` instead. The pull request then keeps
+that model, and it skips the pre-read, which would share the builder's model. No elenchus seat
+starts on `claude-fable-5-2` while a keel or Kickoff cold review waits for room in the share.
 
 ## Seats
 
@@ -38,18 +47,18 @@ is the pass that re-reads the head when it moves.
 
 | Seat | Pass | When Claude builds (default) | When Codex builds (on Beni's word) | Fallback |
 | --- | --- | --- | --- | --- |
-| Builder's check | Pre-read, before the brief, sensitive only; not a pass | Claude Code, a fresh session, `claude-fable-5-2`, `high` | None | None: wait or stop |
+| Builder's check | Pre-read, before the brief, sensitive only; not a pass | Claude Code, a fresh session, `claude-opus-5-5`, `xhigh` | None | None: wait or stop |
 | Lead | Brief (0) and rebuttal brief (1.5), sensitive only | Codex, `gpt-6.2-sol`, `high` | The Claude Planner, `claude-opus-5-5`, `high` | None: wait or stop |
 | Lead | Synthesis (2.5), sensitive only, re-read each round | Codex, a fresh session with `--sandbox read-only`, `gpt-6.2-sol`, `high` | Claude Code, a fresh session that writes nothing, `claude-opus-5-5`, `xhigh` | None: wait or stop |
-| Reviewer | Cold review (1), every tier | Codex, a fresh session: `gpt-6.2-astra` at `xhigh` on sensitive pull requests, `gpt-6.2-sol` at `high` otherwise | Claude Code, a fresh session: `claude-fable-5-2` at `xhigh` on sensitive pull requests, `claude-opus-5-5` at `high` otherwise | None: wait or stop |
-| Builder | The build, and the rebuttal (2) | Claude Code: `claude-sonnet-5-5` at `high` on docs, `claude-opus-5-5` at `high` on code and at `xhigh` on sensitive pull requests | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
+| Reviewer | Cold review (1), every tier | Codex, a fresh session: `gpt-6.2-astra` at `xhigh` on sensitive pull requests, `gpt-6.2-sol` at `high` otherwise | Claude Code, a fresh session: `claude-fable-5-2` at `xhigh` on sensitive pull requests and at `high` on code, `claude-opus-5-5` at `high` on docs | None: wait or stop |
+| Builder | The build, and the rebuttal (2) | Claude Code: `claude-sonnet-5-5` at `high` on docs, `claude-fable-5-2` at `high` on code and sensitive pull requests | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Executor | Execution (exec) | Claude Code, `claude-sonnet-5-5`, `high` | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Maintainer | Ruling (3); every merge, release, version number and tag | Beni | Beni | n/a |
 | Operator | Runs elenchus; holds the GitHub App's key and the seat token | Beni | Beni | n/a |
 
 **The pre-read.** On a sensitive pull request that Claude builds, a fresh Claude Code session, not
-the builder's or the Planner's, reads the build before the brief is written, and the builder fixes
-what it accepts. It is part of the build, not a review pass. It posts nothing on the pull request
+the builder's or the Planner's and on a different model from the builder's, reads the build before
+the brief is written, and the builder fixes what it accepts. It is part of the build, not a review pass. It posts nothing on the pull request
 and writes no record; its findings reach only the builder, never the brief or the reviewer; and it
 does not count as a cold review.
 
@@ -92,10 +101,14 @@ and changes it by Beni's rulings of 29 Nov:
 - `gpt-6.2-astra` takes only the sensitive cold review. D7 also gave it the review briefs and the
   hardest Codex builds; `gpt-6.2-sol` takes those now.
 - Codex seats run at `high`, except the sensitive cold review. D7 put every seat at `xhigh`.
-- Claude builds code on `claude-opus-5-5`, not `claude-fable-5-2`, and docs on
+- Claude builds code and sensitive pull requests on `claude-fable-5-2`, as in D7, but at `high`
+  rather than `xhigh`, following Anthropic's advice to start Fable at `high`. Docs build on
   `claude-sonnet-5-5`. The executor runs on `claude-sonnet-5-5` or `gpt-6.2-sol`, not the
   builder's model.
-- The pre-read and the two-round limit are new. Sprint 3's pull request, elenchus #8, took nine
+- The Fable share's yield rule follows the rule of 17 Nov 2026 that this track's seats yield
+  first when a vendor's usage limit is short.
+- The pre-read, on `claude-opus-5-5` so that it reads a Fable build on another model, and the
+  two-round limit are new. Sprint 3's pull request, elenchus #8, took nine
   fix rounds and nine synthesis reads.
 - Docs and code pull requests get one cold review, not the six passes, following the risk tiers
   Beni ruled on 22 Nov 2026.
@@ -104,7 +117,7 @@ Kickoff's README still names Codex the default builder; for this repository, thi
 To read the sources at the commits this table was drafted from:
 
 ```sh
-gh api 'repos/BeniCheni/kickoff/contents/docs/review-loop-proposal.md?ref=d7f7e6b' -H 'Accept: application/vnd.github.raw' | sed -n 1391,1420p
+gh api 'repos/BeniCheni/kickoff/contents/docs/review-loop-proposal.md?ref=d7f7e6b' -H 'Accept: application/vnd.github.raw' | sed -n '1391,1420p;1486,1500p'
 gh api 'repos/BeniCheni/kickoff/contents/README.md?ref=d7f7e6b' -H 'Accept: application/vnd.github.raw' | sed -n 374,382p
 gh api 'repos/BeniCheni/keel/contents/AGENTS.md?ref=2de0eab' -H 'Accept: application/vnd.github.raw' | sed -n 13,25p
 gh api 'repos/BeniCheni/elenchus/contents/examples/kickoff.elenchus.json?ref=fbe4e38' -H 'Accept: application/vnd.github.raw' | jq -c '[.finding_flow, .gate.allowed_changes.reread_pass]'
