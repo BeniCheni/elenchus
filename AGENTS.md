@@ -34,10 +34,12 @@ A Codex seat runs at `high`, except the cold review of a sensitive pull request,
 
 **The Fable share.** `claude-fable-5-2` draws on a share of Claude's quota that keel's and
 Kickoff's cold reviews also use, and an elenchus seat yields to them. Before a build starts on
-`claude-fable-5-2`, the Planner checks that share in Claude Code's `/status`. If it is short, Beni
-may start that pull request on `claude-opus-5-5` at `xhigh` instead. The pull request then keeps
-that model, and it skips the pre-read, which would share the builder's model. No elenchus seat
-starts on `claude-fable-5-2` while a keel or Kickoff cold review waits for room in the share.
+`claude-fable-5-2`, the Planner checks that share in Claude Code's `/status` and asks Beni in one
+word whether a keel or Kickoff Fable cold review is waiting, since he routes them. If one is, the
+build waits for it. If the share is short, Beni may start that pull request on `claude-opus-5-5`
+at `xhigh` instead. The pull request then keeps that model, and it skips the pre-read, which
+would share the builder's model. No elenchus seat starts on `claude-fable-5-2` while a keel or
+Kickoff cold review waits for room in the share.
 
 ## Seats
 
