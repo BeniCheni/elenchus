@@ -114,7 +114,8 @@ previous recorded pass ended, except a **re-read**, which may start later in the
 
 **Reviewed boundary**:
 The output commit of the **standing record** of the configured re-read pass, which exists from
-that pass's first valid record. A commit after it needs an **allowed change** shape or a **re-read**.
+that pass's first valid record. A commit after it needs an **allowed change** shape or a
+**re-read**.
 
 **Coverage**:
 A record's account of the changed paths: how many its seat reviewed and which it skipped,
@@ -166,10 +167,12 @@ record also repeats the ids of its earlier rounds posted after that synthesis.
 
 **Round**:
 One standing posting of the **synthesis** or the **ruling**, together with every posting in its
-replacement chain, including the original. Equal commits alone don't join a record to a round; a recorded replacement does.
+replacement chain, including the original. Equal commits alone don't join a record to a round; a
+recorded replacement does.
 
 **Verdict**:
-A seat's conclusion about its pass, usually one line, including a merge recommendation when it gives one.
+A seat's conclusion about its pass, usually one line, including a merge recommendation when it
+gives one.
 
 ## Merging
 
