@@ -62,7 +62,7 @@ separation is a review practice, not a configuration setting.
 **Route**:
 The runtime, model and effort chosen for a **seat**, with who recommended and who confirmed it. A
 record carries what was requested and what was observed, with the observation's source when
-given; the source is required when the observed value is null. A record may name the next route.
+given; in v1.2 the source is required when the observed value is null. A record may name the next route.
 
 **Lead**:
 The seat that writes the **briefs** and the **synthesis**.
@@ -123,7 +123,8 @@ optionally naming each reviewed path. A pass marked for coverage must account fo
 the diff.
 
 **Manifest**:
-The list of paths changed at a record's input commit. A record accounts for it across its reviewed
+The changed paths in the pull request's diff, from its base through the record's input commit,
+not only that commit's own changes. A record accounts for it across its reviewed
 and skipped paths, without gaps or overlap. Preparing a seat writes a copy, and `check` can rebuild
 it.
 
