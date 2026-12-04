@@ -35,13 +35,19 @@ A Codex seat runs at `high`, except the cold review of a sensitive pull request,
 `xhigh` is the cap: no seat runs deeper.
 
 **The Fable share.** `claude-fable-5-2` draws on a share of Claude's quota that keel's and
-Kickoff's cold reviews also use, and an elenchus seat yields to them. Before a build starts on
-`claude-fable-5-2`, the Planner checks that share in Claude Code's `/status` and asks Beni in one
-word whether a keel or Kickoff Fable cold review is waiting, since he routes them. If one is, the
-build waits for it. If the share is short, Beni may start that pull request on `claude-opus-5-5`
-at `xhigh` instead. The pull request then keeps that model, and it skips the pre-read, which
-would share the builder's model. No elenchus seat starts on `claude-fable-5-2` while a keel or
-Kickoff cold review waits for room in the share.
+Kickoff's cold reviews also use, and elenchus yields to them. The Planner, the Claude seat that
+prepares each build even when Codex holds the lead, checks the share where Claude Code shows it
+(`/usage`) and asks Beni in one word, since he routes the seats:
+
+- before a build starts on `claude-fable-5-2`, whether a Fable cold review is waiting in keel,
+  Kickoff or elenchus. If one is, the build waits for it.
+- before an elenchus cold review starts on `claude-fable-5-2`, which only a sensitive pull request
+  that Codex builds has and whose brief the Planner writes, whether a keel or Kickoff Fable cold
+  review is waiting. If one is, the elenchus review waits for it.
+
+If the share is short, Beni may start a pull request on `claude-opus-5-5` at `xhigh` instead of
+`claude-fable-5-2`. The pull request then keeps that model, and it skips the pre-read, which
+would share the builder's model.
 
 ## Seats
 
@@ -54,7 +60,7 @@ is the pass that re-reads the head when it moves.
 | Builder's check | Pre-read, before the brief, sensitive only; not a pass | Claude Code, a fresh session, `claude-opus-5-5`, `xhigh`; none when the builder runs on `claude-opus-5-5` | None: a Codex build gets no pre-read | None: wait or stop |
 | Lead | Brief (0) and rebuttal brief (1.5), sensitive only | Codex, `gpt-6.2-sol`, `high` | The Claude Planner, `claude-opus-5-5`, `high` | None: wait or stop |
 | Lead | Synthesis (2.5), sensitive only, re-read each round | Codex, a fresh session with `--sandbox read-only`, `gpt-6.2-sol`, `high` | Claude Code, a fresh session that writes nothing, `claude-opus-5-5`, `xhigh` | None: wait or stop |
-| Reviewer | Cold review (1), every tier | Codex, a fresh session: `gpt-6.2-astra` at `xhigh` on sensitive pull requests, `gpt-6.2-sol` at `high` otherwise | Claude Code, a fresh session: `claude-fable-5-2` at `xhigh` on sensitive pull requests and at `high` on code, `claude-opus-5-5` at `high` on docs | None: wait or stop |
+| Reviewer | Cold review (1), every tier | Codex, a fresh session: `gpt-6.2-astra` at `xhigh` on sensitive pull requests, `gpt-6.2-sol` at `high` otherwise | Claude Code, a fresh session: `claude-fable-5-2` at `xhigh` on sensitive pull requests, `claude-opus-5-5` at `high` on code and docs | None: wait or stop |
 | Builder | The build, and the rebuttal (2) | Claude Code: `claude-sonnet-5-5` at `high` on docs, `claude-fable-5-2` at `high` on code and sensitive pull requests | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Executor | Execution (exec) | Claude Code, `claude-sonnet-5-5`, `high` | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Maintainer | Ruling (3); every merge, release, version number and tag | Beni | Beni | n/a |
