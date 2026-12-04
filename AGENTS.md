@@ -10,10 +10,10 @@ binds an adopter.
 A pull request takes the highest tier its changes reach. Any seat can raise the tier; only Beni
 lowers it.
 
-| Tier | Paths | Builder | Review |
+| Tier | Paths | Builder (default) | Review |
 | --- | --- | --- | --- |
-| Docs | `README.md`, `GLOSSARY.md`, `LICENSE` | Claude Code, `claude-sonnet-5-5` | One cold review by Codex. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
-| Code | Anything in neither other tier | Claude Code, `claude-fable-5-2` | One report-only cold review by Codex. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
+| Docs | `README.md`, `GLOSSARY.md`, `LICENSE` | Claude Code, `claude-sonnet-5-5` | One cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
+| Code | Anything in neither other tier | Claude Code, `claude-fable-5-2` | One report-only cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
 | Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read, then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. |
 
 Claude builds every tier by default. Codex builds a pull request when Beni routes it there, as for
@@ -22,10 +22,12 @@ one needs Beni's ruling.
 
 ## Budget
 
-Codex's quota is the scarcer of the two. Codex spends it only on the reads that independence
-needs, and spends its most capable model, `gpt-6.2-astra`, only on the cold review of a sensitive
-pull request. Claude's larger quota takes the builds, the pre-read and the execution, and Claude's
-most capable model, `claude-fable-5-2`, builds every code and sensitive pull request.
+Codex's quota is the scarcer of the two. When Claude builds, the default, Codex spends it only on
+the reads that independence needs, and spends its most capable model, `gpt-6.2-astra`, only on the
+cold review of a sensitive pull request. Claude's larger quota takes the build, the pre-read and
+the execution, and Claude's most capable model, `claude-fable-5-2`, builds every code and
+sensitive pull request. When Beni routes a build to Codex, the seats swap as the Seats table pins
+them: Codex builds, answers the rebuttal and executes, and Claude reads.
 
 Effort follows from that. A Claude seat runs at `high`, and at `xhigh` for the pre-read and for a
 cold review or a synthesis on a sensitive pull request; a `claude-fable-5-2` build runs at `high`.
@@ -82,7 +84,8 @@ it reports. A Claude seat hands wide read-only searches to `claude-haiku-5-5` su
 - The builder reviews nothing it built. A reviewer builds nothing it will review. No vendor gives
   the only cold review of its own work.
 - The vendor that builds a pull request never holds its cold review or its synthesis. The other
-  vendor holds both, each in a fresh session, and the synthesis writes nothing.
+  vendor holds the cold review, and the synthesis when the tier runs it, each in a fresh session,
+  and the synthesis writes nothing.
 - On a sensitive pull request, the reviewing vendor also writes the briefs, so the side that built
   never steers its own reviewer. On a docs or code pull request there is no brief. Whoever hands
   the reviewer its prompt names the files to read, and puts the builder's claims in an appendix
@@ -105,8 +108,8 @@ and changes it by Beni's rulings of 29 Nov:
 - Codex seats run at `high`, except the sensitive cold review. D7 put every seat at `xhigh`.
 - Claude builds code and sensitive pull requests on `claude-fable-5-2`, as in D7, but at `high`
   rather than `xhigh`, following Anthropic's advice to start Fable at `high`. Docs build on
-  `claude-sonnet-5-5`. The executor runs on `claude-sonnet-5-5` or `gpt-6.2-sol`, not the
-  builder's model.
+  `claude-sonnet-5-5`. The executor runs on `claude-sonnet-5-5` when Claude builds and on
+  `gpt-6.2-sol` when Codex builds, as the Executor row pins it.
 - The Fable share's yield rule follows the rule of 17 Nov 2026 that this track's seats yield
   first when a vendor's usage limit is short.
 - The pre-read, on `claude-opus-5-5` so that it reads a Fable build on another model, and the
