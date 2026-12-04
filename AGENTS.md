@@ -26,11 +26,14 @@ Codex's quota is the scarcer of the two. When Claude builds, the default, Codex 
 the reads that independence needs, and spends its most capable model, `gpt-6.2-astra`, only on the
 cold review of a sensitive pull request. Claude's larger quota takes the build, the pre-read and
 the execution, and Claude's most capable model, `claude-fable-5-2`, builds every code and
-sensitive pull request. When Beni routes a build to Codex, the seats swap as the Seats table pins
-them: Codex builds, answers the rebuttal and executes, and Claude reads.
+sensitive pull request by default (the Fable share below says when Beni starts one on
+`claude-opus-5-5` instead). When Beni routes a build to Codex, the seats swap as the Seats table
+pins them: Codex builds, answers the rebuttal and executes, and Claude reads.
 
 Effort follows from that. A Claude seat runs at `high`, and at `xhigh` for the pre-read and for a
-cold review or a synthesis on a sensitive pull request; a `claude-fable-5-2` build runs at `high`.
+cold review or a synthesis on a sensitive pull request; a `claude-fable-5-2` build runs at `high`,
+and a build Beni starts on `claude-opus-5-5` runs at `xhigh`. The rebuttal runs on the build's
+model and effort.
 A Codex seat runs at `high`, except the cold review of a sensitive pull request, at `xhigh`.
 `xhigh` is the cap: no seat runs deeper.
 
@@ -45,9 +48,9 @@ prepares each build even when Codex holds the lead, checks the share where Claud
   that Codex builds has and whose brief the Planner writes, whether a keel or Kickoff Fable cold
   review is waiting. If one is, the elenchus review waits for it.
 
-If the share is short, Beni may start a pull request on `claude-opus-5-5` at `xhigh` instead of
-`claude-fable-5-2`. The pull request then keeps that model, and it skips the pre-read, which
-would share the builder's model.
+If the share is short, Beni may start a code or sensitive pull request on `claude-opus-5-5` at
+`xhigh` instead of `claude-fable-5-2`. The pull request then keeps that model and effort, through
+its rebuttal, and it skips the pre-read, which would share the builder's model.
 
 ## Seats
 
@@ -61,7 +64,7 @@ is the pass that re-reads the head when it moves.
 | Lead | Brief (0) and rebuttal brief (1.5), sensitive only | Codex, `gpt-6.2-sol`, `high` | The Claude Planner, `claude-opus-5-5`, `high` | None: wait or stop |
 | Lead | Synthesis (2.5), sensitive only, re-read each round | Codex, a fresh session with `--sandbox read-only`, `gpt-6.2-sol`, `high` | Claude Code, a fresh session that writes nothing, `claude-opus-5-5`, `xhigh` | None: wait or stop |
 | Reviewer | Cold review (1), every tier | Codex, a fresh session: `gpt-6.2-astra` at `xhigh` on sensitive pull requests, `gpt-6.2-sol` at `high` otherwise | Claude Code, a fresh session: `claude-fable-5-2` at `xhigh` on sensitive pull requests, `claude-opus-5-5` at `high` on code and docs | None: wait or stop |
-| Builder | The build, and the rebuttal (2) | Claude Code: `claude-sonnet-5-5` at `high` on docs, `claude-fable-5-2` at `high` on code and sensitive pull requests | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
+| Builder | The build, and the rebuttal (2) | Claude Code, by default: `claude-sonnet-5-5` at `high` on docs, `claude-fable-5-2` at `high` on code and sensitive pull requests, or `claude-opus-5-5` at `xhigh` when Beni starts one there (see the Fable share). The rebuttal runs on the build's model and effort, and a promoted pull request keeps them (see Independence). | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Executor | Execution (exec) | Claude Code, `claude-sonnet-5-5`, `high` | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Maintainer | Ruling (3); every merge, release, version number and tag | Beni | Beni | n/a |
 | Operator | Runs elenchus; holds the GitHub App's key and the seat token | Beni | Beni | n/a |
