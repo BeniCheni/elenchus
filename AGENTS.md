@@ -91,13 +91,17 @@ waits; a pass never changes model or effort partway. If a pinned model is unavai
 stops and escalates to Beni, and its comment says so; the pre-read tells him in its session
 instead.
 
-**Observing the route.** Every seat's opener, each Codex opener included, checks model and effort
-one field at a time. A value the session reports that differs from the pin stops the seat, which
-says what it saw. A value the session does not report is no mismatch: the seat keeps the pin in
-`requested`, records `observed: null` with `source: "not reported"`, and goes on.
+**Observing the route.** Each agent seat's opener, each Codex opener included, checks model and
+effort one field at a time. A value the session reports that differs from the pin stops the seat,
+which says what it saw. A value the session does not report is no mismatch: a seat that writes a
+record keeps the pin in `requested`, records `observed: null` with `source: "not reported"`, and
+goes on. The pre-read writes no record, so it makes the same check in its own session and keeps it
+there. Beni's seats have no route to observe.
 
-**Tokens.** A re-read reads only the commits after the reviewed boundary, and re-runs the numbers
-it reports. A seat that reports CI reads
+**Tokens.** A synthesis re-read starts at the reviewed boundary. A docs or code pull request has
+no synthesis and no configured boundary, so its reviewer's re-read starts after the last commit
+that reviewer reviewed. Either re-read reads only the commits after its start, and re-runs the
+numbers it reports. A seat that reports CI reads
 `gh api repos/BeniCheni/elenchus/commits/<full-head-sha>/check-runs` and gives each check's name,
 status and conclusion; `actions/runs?head_sha=` once returned a false zero on Kickoff. A Claude
 seat may hand wide read-only searches to `claude-haiku-5-5` subagents.
