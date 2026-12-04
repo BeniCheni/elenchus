@@ -14,7 +14,7 @@ lowers it.
 | --- | --- | --- | --- |
 | Docs | `README.md`, `GLOSSARY.md`, `LICENSE` | Claude Code, `claude-sonnet-5-5` | One cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
 | Code | Anything in neither other tier | Claude Code, `claude-fable-5-2` | One report-only cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
-| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. A pull request promoted in its last round skips the rebuttal brief and rebuttal (see Rounds). |
+| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. A pull request promoted to sensitive in the builder's second response skips the rebuttal brief and rebuttal (see Rounds). |
 
 Claude builds every tier by default. Codex builds a pull request when Beni routes it there, as for
 the Codex runner, since no vendor reviews its own launcher. Cursor and Grok hold no seat; adding
@@ -128,7 +128,8 @@ seat may hand wide read-only searches to `claude-haiku-5-5` subagents.
   the review seats that have not yet run follow the higher tier. If it rises to sensitive after
   its cold review has run, the promoted head goes through the sensitive passes in order before any
   synthesis: the pre-read if one is due, a sensitive brief and a fresh sensitive cold review. The
-  rounds already spent still count, and a promotion in the last round ends as Rounds says.
+  rounds already spent still count, and a promotion in the builder's second response ends as
+  Rounds says.
 - Each seat commits as its vendor, set per commit: `Claude <noreply@anthropic.com>` or
   `Codex <noreply@openai.com>`. Never as Beni.
 
@@ -181,8 +182,8 @@ PM, on the PM seat's card, he confirmed them as this file quotes them ("Yes (Rec
 - 1:00:24 PM, "Fable (Recommended)": an ordinary Claude-built code pull request builds on
   `claude-fable-5-2`, as his 11:07:43 AM card of 29 Nov had it. This is elenchus's choice: Kickoff's
   Tier 2 and keel's non-sensitive slices build on `claude-opus-5-5` at `xhigh`.
-- 1:00:24 PM, "Yes (Recommended)": a pull request promoted to sensitive in its last round goes
-  from its fresh sensitive cold review straight to the synthesis and his ruling.
+- 1:00:24 PM, "Yes (Recommended)": a pull request promoted to sensitive in the builder's second
+  response goes from its fresh sensitive cold review straight to the synthesis and his ruling.
 - 1:00:24 PM, "Yes (Recommended)": a docs pull request's fix commits get a re-read. This is
   elenchus's own choice, since `README.md` is its specification; Kickoff's Tier 1 has no re-read.
 
@@ -198,10 +199,10 @@ Proposed by the builder, not ruled as such: that no seat falls back, which reads
 card "Claude to Opus; Codex stops" together with "Yield first; Opus at start" and D7's
 resume-on-the-same-model rule; the Planner's briefs at `high`, which D7 leaves open and #9's
 Planner ran at; any seat, not only a reviewer, raising the tier; the order a promoted head takes
-before its last round; the optional `claude-haiku-5-5` searches, Beni's default model for
-read-only search; and the rules this pull request's own review added, which he rules on when he
-rules on it: sealed claims on every tier, the field-by-field route check, the pre-read's private
-reporting, and where a re-read starts.
+before the builder's second response; the optional `claude-haiku-5-5` searches, Beni's default
+model for read-only search; and the rules this pull request's own review added, which he rules on
+when he rules on it: sealed claims on every tier, the field-by-field route check, the pre-read's
+private reporting, and where a re-read starts.
 
 Kickoff's README named Codex the default builder at `d7f7e6b`; since BeniCheni/kickoff#411 merged
 as `70e8fa5` it names Claude, as this file does. To read the sources:
