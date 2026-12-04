@@ -156,10 +156,12 @@ PM, on the PM seat's card, he confirmed them as this file quotes them ("Yes (Rec
   those now.
 - 10:45:54 AM, "Codex high but one; Claude as ruled", with 10:06:09 AM, "High; Extra High
   sensitive": Codex seats run at `high` except the sensitive cold review, and Claude's review seats
-  at `high`, or `xhigh` on a sensitive pull request. D7 pinned every model seat it named at
-  `xhigh`, its cap, and named no effort for the Claude Planner.
-- 10:07:15 AM, "Fable on sensitive, else Opus": the Claude cold review of a Codex build. The 11:07:43
-  AM "Code and sensitive" moved code to `claude-fable-5-2`; his ruling 5 below moved it back.
+  at `high`, or `xhigh` on a sensitive pull request. D7's roster pinned `xhigh` on the builds,
+  the cold reviews and the syntheses, and named no effort for the Claude Planner's rows or for the
+  review briefs `gpt-6.2-astra` wrote; its cap of 17 Nov is `xhigh`.
+- 10:07:15 AM, "Fable on sensitive, else Opus": the Claude cold review of a Codex build, which puts
+  docs on `claude-opus-5-5`. The 11:07:43 AM "Code and sensitive" moved code to `claude-fable-5-2`;
+  his ruling 5 below moved code back.
 - 11:07:43 AM, "Opus 5.5 at xhigh": the pre-read is new, and runs only when Fable builds, so that
   a Fable build is read on another model. "Yield first; Opus at start": the Fable share's yield,
   and his leave to start a pull request on `claude-opus-5-5` at `xhigh` when the share is short.
@@ -173,8 +175,8 @@ PM, on the PM seat's card, he confirmed them as this file quotes them ("Yes (Rec
 
 - 11:14:19 AM, rulings 4a and 4b, both "Yes (Recommended)": an elenchus Fable cold review yields
   to a waiting keel or Kickoff one, and an elenchus Fable build also waits for an elenchus one.
-- 11:14:19 AM, ruling 5, "Opus (Recommended)": the Claude cold review of a Codex-built code or docs
-  pull request runs on `claude-opus-5-5` at `high`.
+- 11:14:19 AM, ruling 5, "Opus (Recommended)": the Claude cold review of a Codex-built code pull
+  request runs on `claude-opus-5-5` at `high`.
 - 1:00:24 PM, "Fable (Recommended)": an ordinary Claude-built code pull request builds on
   `claude-fable-5-2`, as his 11:07:43 AM card of 29 Nov had it. This is elenchus's choice: Kickoff's
   Tier 2 and keel's non-sensitive slices build on `claude-opus-5-5` at `xhigh`.
