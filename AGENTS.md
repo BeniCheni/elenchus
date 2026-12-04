@@ -14,7 +14,7 @@ lowers it.
 | --- | --- | --- | --- |
 | Docs | `README.md`, `GLOSSARY.md`, `LICENSE` | Claude Code, `claude-sonnet-5-5` | One cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
 | Code | Anything in neither other tier | Claude Code, `claude-fable-5-2` | One report-only cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
-| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read, then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. |
+| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. |
 
 Claude builds every tier by default. Codex builds a pull request when Beni routes it there, as for
 the Codex runner, since no vendor reviews its own launcher. Cursor and Grok hold no seat; adding
@@ -51,7 +51,7 @@ is the pass that re-reads the head when it moves.
 
 | Seat | Pass | When Claude builds (default) | When Codex builds (on Beni's word) | Fallback |
 | --- | --- | --- | --- | --- |
-| Builder's check | Pre-read, before the brief, sensitive only; not a pass | Claude Code, a fresh session, `claude-opus-5-5`, `xhigh` | None | None: wait or stop |
+| Builder's check | Pre-read, before the brief, sensitive only; not a pass | Claude Code, a fresh session, `claude-opus-5-5`, `xhigh`; none when the builder runs on `claude-opus-5-5` | None: a Codex build gets no pre-read | None: wait or stop |
 | Lead | Brief (0) and rebuttal brief (1.5), sensitive only | Codex, `gpt-6.2-sol`, `high` | The Claude Planner, `claude-opus-5-5`, `high` | None: wait or stop |
 | Lead | Synthesis (2.5), sensitive only, re-read each round | Codex, a fresh session with `--sandbox read-only`, `gpt-6.2-sol`, `high` | Claude Code, a fresh session that writes nothing, `claude-opus-5-5`, `xhigh` | None: wait or stop |
 | Reviewer | Cold review (1), every tier | Codex, a fresh session: `gpt-6.2-astra` at `xhigh` on sensitive pull requests, `gpt-6.2-sol` at `high` otherwise | Claude Code, a fresh session: `claude-fable-5-2` at `xhigh` on sensitive pull requests and at `high` on code, `claude-opus-5-5` at `high` on docs | None: wait or stop |
@@ -60,24 +60,37 @@ is the pass that re-reads the head when it moves.
 | Maintainer | Ruling (3); every merge, release, version number and tag | Beni | Beni | n/a |
 | Operator | Runs elenchus; holds the GitHub App's key and the seat token | Beni | Beni | n/a |
 
-**The pre-read.** On a sensitive pull request that Claude builds, a fresh Claude Code session, not
-the builder's or the Planner's and on a different model from the builder's, reads the build before
-the brief is written, and the builder fixes what it accepts. It is part of the build, not a
-review pass. It posts nothing on the pull request and writes no record; its findings reach only
-the builder, never the brief or the reviewer; and it does not count as a cold review.
+**The pre-read.** It is due on a sensitive pull request that Claude builds on a model other than
+`claude-opus-5-5`. A pull request that Claude builds on `claude-opus-5-5` skips it, since it
+would share the builder's model, and a pull request that Codex builds gets none. When it is due,
+a fresh Claude Code session on `claude-opus-5-5` at `xhigh`, neither the builder's nor the
+Planner's, reads the build before the brief is written, and the builder fixes what it accepts. It
+is part of the build, not a review pass. It posts nothing on the pull request and writes no
+record; its findings reach only the builder, never the brief or the reviewer; and it does not
+count as a cold review. If its pinned model is unavailable, it stops and tells Beni in its own
+session, not on the pull request.
 
 **Rounds.** A pull request gets at most two rebuttal rounds. On a sensitive pull request the
 synthesis re-reads each round's fix commits; on a docs or code pull request the cold reviewer
 does. After the second round's re-read, whatever is still open goes to the maintainer's ruling,
 and the maintainer may order another round.
 
-**Fallback.** No seat has a fallback model. A seat stopped by a usage limit pushes what is green,
-if it writes, waits for the reset, and resumes on the same model and effort; a pass never changes
-model or effort partway. If a pinned model is unavailable, the seat stops and escalates to Beni,
-and its comment says so.
+**Fallback.** No seat has a fallback model. A seat stopped by a usage limit waits for the reset
+and resumes on the same model and effort, and a writing seat pushes what is green before it
+waits; a pass never changes model or effort partway. If a pinned model is unavailable, the seat
+stops and escalates to Beni, and its comment says so; the pre-read tells him in its session
+instead.
+
+**Observing the route.** Every seat's opener, each Codex opener included, checks model and effort
+one field at a time. A value the session reports that differs from the pin stops the seat, which
+says what it saw. A value the session does not report is no mismatch: the seat keeps the pin in
+`requested`, records `observed: null` with `source: "not reported"`, and goes on.
 
 **Tokens.** A re-read reads only the commits after the reviewed boundary, and re-runs the numbers
-it reports. A Claude seat hands wide read-only searches to `claude-haiku-5-5` subagents.
+it reports. A seat that reports CI reads
+`gh api repos/BeniCheni/elenchus/commits/<full-head-sha>/check-runs` and gives each check's name,
+status and conclusion; `actions/runs?head_sha=` once returned a false zero on Kickoff. A Claude
+seat hands wide read-only searches to `claude-haiku-5-5` subagents.
 
 ## Independence
 
