@@ -2,12 +2,14 @@
 
 A controller for multi-pass, cross-vendor AI code review on GitHub.
 
-In a review run this way, each pass of a pull request's review is its own agent session, a
-*seat*, routed to the vendor, model and effort chosen for it. Every
+In a review run this way, each agent-run pass of a pull request's review is taken by its own
+agent session in a *seat*, the pass's role, routed to the vendor, model and effort chosen for it.
+Every
 seat ends its pull-request comment with a *seat record*, a small JSON block saying what it was
 asked to run, what it actually ran, which commits it read and wrote, and what it found. elenchus
 reads those records back from GitHub, checks them against the repository's own rules, and says
-what the review needs next. The pull request is its only state.
+what the review needs next. The pull request is its only state. See [GLOSSARY.md](GLOSSARY.md) for
+the review terminology.
 
 The name is Socrates' method: a claim stands only if it survives questioning. Here the claim is
 "this pull request was reviewed as routed", and the questions are asked of the records.
@@ -36,18 +38,18 @@ The seven passes below are one example.
 | `1.5` | brief the rebuttal | read-only |
 | `2` | rebuttal: the builder answers or fixes each finding | writing |
 | `2.5` | synthesis: what stands, covering every changed path | read-only |
-| `3` | a person rules on what is left | none |
+| `3` | ruling: the maintainer decides what is left | none |
 | `exec` | an executor applies the rulings | writing |
 
 A writing seat may push commits to the pull request; a read-only seat is launched to read
-only; a pass with no seat is a person's. The build and the review are meant to come from different vendors, so no
+only; a pass whose seat kind is `none` is a person's. The build and the review are meant to come from different vendors, so no
 model grades its own work.
 
 A **seat record** is the last fenced `json` block of a pull-request comment, validated against
 [`schema/seat-record-1.2.json`](schema/seat-record-1.2.json) when it declares
 `schema_version: "1.2"`. Records without that field use the preserved
 [`v1.1 schema`](schema/seat-record-1.1.json). Model and effort each carry what
-was requested and what was observed, with the observation's source; an observed value the seat
+was requested and what was observed, with the observation's source when given; an observed value the seat
 cannot see is `null` with the source `"not reported"`, never a copy of the request.
 
 ```json
@@ -92,7 +94,7 @@ fields use all 40 hex digits.
 | --- | --- |
 | `elenchus status <pr>` | Where the review stands: each pass's record, output commit and comment, the next step, and, once every pass is recorded, whether the head still equals the last recorded output. `--json` for machines. |
 | `elenchus check <pr>` | Every rule, below. Prints `ok`, or one `FAIL`, `UNVERIFIED` or `NOTICE` line per problem. |
-| `elenchus prep <pr> <pass> --seat-keychain-service <name> [route flags]` | Makes the seat for the next pass: its own clone at the expected commit, its installs, a deny profile in the vendor's own format, a stamp of the route and a coverage manifest; then prints the line that launches it. `--root` moves the seats from `~/.elenchus/seats`. |
+| `elenchus prep <pr> <pass> --seat-keychain-service <name> [route flags]` | Prepares the seat's clone for the next pass, at the expected commit, with its installs, a deny profile in the vendor's own format, a stamp of the route and a coverage manifest; then prints the line that launches it. `--root` moves the seats from `~/.elenchus/seats`. |
 | `elenchus authorize <pr> [--dry-run] [--app-keychain-service <name>]` | Checks completeness, configured blockers, allowed head changes and required CI checks, then posts the success status as the configured App. Dry-run prints the decision. |
 | `elenchus handoff <pr>` | Prints a release block with the reviewed head, squash subject and body. The block reads the PR's merge commit after merging, fetches the base, and tags and pushes that commit before updating the local base branch. `--subject` overrides the changelog subject. |
 
@@ -110,13 +112,13 @@ that admitted each qualifying commit after the review.
 | `schema` | The record validates against its declared version. |
 | `pass` | The record names a configured pass. |
 | `pr` | The record names the pull request it is posted on. |
-| `sha-chain` | Each pass starts from the previous recorded pass's output, and every output is in the head's history. |
+| `sha-chain` | Each pass starts from the previous recorded pass's output (a re-read may start after it), and every output is in the head's history. |
 | `commits` | A writing pass lists exactly the commits it added. |
 | `route` | The observed model and effort are ones the configuration accepts for what was requested. |
 | `authors` | The record's runtime is a configured vendor, and its commits carry that vendor's identity. |
 | `posted_by` | The record's `posted_by` is the comment's author. |
 | `retries` | A rejected record goes back to its seat, and is escalated to a person past `retry_cap` failed attempts; a record's `retries` matches the failures its comments show. |
-| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. Each carrier's standing record and the chain of records it replaces are one round. |
+| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. The standing synthesis or ruling and every record in its replacement chain, the original included, are one round. |
 | `coverage` | For passes marked `coverage`, the record accounts for every path in the diff. Named reviewed paths must match the manifest without gaps or overlap. |
 | `head` | Commits after the last review fall within the configured allowed set or need a re-read. |
 | `ci` | When the head has moved past the reviewed boundary, each configured check is successful at that head and comes from its required App when pinned. |
@@ -137,7 +139,8 @@ Only `authorize` checks whether the gate meets its configuration requirements.
 A same-SHA replacement under schema
 v1.2 must precede any standing
 record from a later configured pass. `authorize` reports accepted replacements with both
-comment IDs. Seats follow the roster's vendor separation as a human review rule.
+comment IDs. People choose different vendors for the build and the cold review; that
+separation is a human review rule, not a configuration setting.
 
 A merged pull request is named in one line. Its base is the merge commit's first parent when
 available, and range rules are skipped. A comparison with 300 or more files uses the merge
@@ -312,7 +315,8 @@ requires the configured App's review status. The seat token has its own reposito
   It refuses redirects. All other reads use the GET-only client.
 - **git.** git runs only through an allowlist of `prep`'s exact invocations in `src/git.ts`, with
   hooks turned off. The only other program `prep` runs is `npm ci`.
-- **Releases.** `handoff` prints the merge, tag and push for a person to run.
+- **Releases.** `handoff` prints the release block, the merge, tag and push for the
+  maintainer to run.
 
 Two limits to know. The deny profiles `prep` writes are seatbelts that stop the direct forms,
 not a guarantee: they miss a +refspec push such as `git push origin +HEAD:main`, `--force` after
