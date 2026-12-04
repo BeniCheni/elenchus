@@ -72,8 +72,9 @@ session, not on the pull request.
 
 **Rounds.** A pull request gets at most two rebuttal rounds. On a sensitive pull request the
 synthesis re-reads each round's fix commits; on a docs or code pull request the cold reviewer
-does. After the second round's re-read, whatever is still open goes to the maintainer's ruling,
-and the maintainer may order another round.
+does. After the builder's second response, and the re-read of any fix commits it adds, whatever
+is still open goes to the maintainer's ruling, including a finding the builder contested without a
+new commit; the maintainer may order another round.
 
 **Fallback.** No seat has a fallback model. A seat stopped by a usage limit waits for the reset
 and resumes on the same model and effort, and a writing seat pushes what is green before it
@@ -100,12 +101,18 @@ seat hands wide read-only searches to `claude-haiku-5-5` subagents.
   vendor holds the cold review, and the synthesis when the tier runs it, each in a fresh session,
   and the synthesis writes nothing.
 - On a sensitive pull request, the reviewing vendor also writes the briefs, so the side that built
-  never steers its own reviewer. On a docs or code pull request there is no brief. Whoever hands
-  the reviewer its prompt names the files to read, and puts the builder's claims in an appendix
-  marked "verify independently".
+  never steers its own reviewer. On a docs or code pull request there is no brief, and whoever
+  hands the reviewer its prompt does that job. Either way the cold review's prompt scopes the
+  review neutrally, names every changed path, and seals the builder's claims in an appendix marked
+  "verify independently". The reviewer saves its first findings before it opens the appendix or
+  reads a pull-request body that states the claims. The pre-read's findings never go in the
+  appendix.
 - The cold review and the synthesis run on different models.
 - A pull request keeps its builder and the builder's model until it merges. If its tier rises,
-  the review seats that have not yet run follow the higher tier.
+  the review seats that have not yet run follow the higher tier. If it rises to sensitive after
+  its cold review has run, the promoted head goes through the sensitive passes in order before any
+  synthesis: the pre-read if one is due, a sensitive brief and a fresh sensitive cold review. The
+  rounds already spent still count.
 - Each seat commits as its vendor, set per commit: `Claude <noreply@anthropic.com>` or
   `Codex <noreply@openai.com>`. Never as Beni.
 
