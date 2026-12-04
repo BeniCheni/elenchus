@@ -14,7 +14,7 @@ lowers it.
 | --- | --- | --- | --- |
 | Docs | `README.md`, `GLOSSARY.md`, `LICENSE` | Claude Code, `claude-sonnet-5-5` | One cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
 | Code | Anything in neither other tier | Claude Code, `claude-fable-5-2` | One report-only cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
-| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. |
+| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. A pull request promoted in its last round skips the rebuttal brief and rebuttal (see Rounds). |
 
 Claude builds every tier by default. Codex builds a pull request when Beni routes it there, as for
 the Codex runner, since no vendor reviews its own launcher. Cursor and Grok hold no seat; adding
@@ -83,7 +83,10 @@ session, not on the pull request.
 synthesis re-reads each round's fix commits; on a docs or code pull request the cold reviewer
 does. After the builder's second response, and the re-read of any fix commits it adds, whatever
 is still open goes to the maintainer's ruling, including a finding the builder contested without a
-new commit; the maintainer may order another round.
+new commit; the maintainer may order another round. If the builder's second response raises a
+pull request to sensitive, the promoted head takes the pre-read if one is due, a sensitive brief
+and a fresh sensitive cold review, then goes straight to the synthesis and the maintainer's ruling,
+with no rebuttal brief and no third rebuttal.
 
 **Fallback.** No seat has a fallback model. A seat stopped by a usage limit waits for the reset
 and resumes on the same model and effort, and a writing seat pushes what is green before it
@@ -125,7 +128,7 @@ seat may hand wide read-only searches to `claude-haiku-5-5` subagents.
   the review seats that have not yet run follow the higher tier. If it rises to sensitive after
   its cold review has run, the promoted head goes through the sensitive passes in order before any
   synthesis: the pre-read if one is due, a sensitive brief and a fresh sensitive cold review. The
-  rounds already spent still count.
+  rounds already spent still count, and a promotion in the last round ends as Rounds says.
 - Each seat commits as its vendor, set per commit: `Claude <noreply@anthropic.com>` or
   `Codex <noreply@openai.com>`. Never as Beni.
 
