@@ -135,51 +135,70 @@ seat may hand wide read-only searches to `claude-haiku-5-5` subagents.
 ## Where this comes from
 
 Pins are as of 4 Dec 2026 (America/New_York). The table starts from the two-vendor roster in
-Kickoff's `docs/review-loop-proposal.md`, D7 as amended on 17 Nov 2026, read at `d7f7e6b`. Beni's
-rulings of 29 Nov reached the builder as answers on question cards in its own session; the card
-labels quoted here are the builder's record of them, which is not public. His later rulings are
-cited where he gave them.
+Kickoff's `docs/review-loop-proposal.md`, D7 as amended on 17 Nov 2026, read at `d7f7e6b`. All
+times are America/New_York.
 
-Changed by his rulings:
+**His 29 Nov cards.** On Sun 29 Nov 2026, Beni answered question cards in the builder's session.
+The cards are not public: the labels and times below come from that session's record. He confirmed
+each set the same day ("Confirm all", 10:46:49 and 11:08:41 AM), and on Fri 4 Dec 2026, 1:00:24
+PM, on the PM seat's card, he confirmed them as this file quotes them ("Yes (Recommended)").
 
-- "Claude, every tier": Claude builds every tier by default. D7 had Codex build the gate code.
-- "Code and sensitive" and "High": Claude builds code and sensitive pull requests on
-  `claude-fable-5-2` at `high`, as D7 did at `xhigh`, following Anthropic's advice to start Fable
-  at `high`. "Sonnet 5.5 high": docs build on `claude-sonnet-5-5`. "Sonnet / Sol at high": the
+- 10:45:54 AM, "Claude, every tier": Claude builds every tier by default. D7 had Codex build the
+  gate code.
+- 11:07:43 AM, "Code and sensitive" and "High": Claude builds code and sensitive pull requests on
+  `claude-fable-5-2` at `high`, rebuttal included. D7's Claude build ran it at `xhigh`.
+- 10:46:09 AM, "Sonnet 5.5 high": docs build on `claude-sonnet-5-5`. "Sonnet / Sol at high": the
   executor runs on `claude-sonnet-5-5` when Claude builds and on `gpt-6.2-sol` when Codex builds,
-  as the Executor row pins it.
-- "Astra only on sensitive Pass 1": `gpt-6.2-astra` takes only the sensitive cold review. D7 also
-  gave it the review briefs and the hardest Codex builds; `gpt-6.2-sol` takes those now.
-- "Codex high but one; Claude as ruled", with the earlier "High; Extra High sensitive": Codex seats
-  run at `high` except the sensitive cold review, and Claude's review seats at `high`, or `xhigh`
-  on a sensitive pull request. D7 put every seat at `xhigh`.
-- "Fable on sensitive, else Opus": the Claude cold review of a Codex build. "Code and sensitive"
-  moved code to `claude-fable-5-2`; his ruling 5 of 4 Dec 2026, 11:14:19 AM, "Opus
-  (Recommended)", moved it back to `claude-opus-5-5` at `high`.
-- "Opus 5.5 at xhigh": the pre-read is new, so that a Fable build is read on another model.
-  "Yield first; Opus at start": the Fable share's yield and the short-share Opus start, which skips
-  the pre-read.
-- His ruling of 29 Nov, 3:50 PM, made on BeniCheni/keel#65 and applied here at his word "Yes,
-  elenchus too": the Planner asks him before a Fable build. His rulings 4a and 4b of 4 Dec, 11:14:19
-  AM, both "Yes (Recommended)": an elenchus Fable cold review yields to a waiting keel or Kickoff
-  one, and an elenchus Fable build also waits for an elenchus one.
-- "Two rounds, then ruling": the two-round limit is new. Sprint 3's pull request, elenchus #8,
-  took nine fix rounds and nine synthesis reads.
-- "Leave them out": Cursor and Grok hold no seat. "As recommended": the sensitive paths.
-- Docs and code pull requests get one cold review, not the six passes, following the risk tiers
-  Beni ruled on 22 Nov 2026.
+  as the Executor row pins it. "Two rounds, then ruling": the two-round limit is new. Sprint 3's
+  pull request, elenchus #8, took nine fix rounds and nine synthesis reads.
+- 10:45:54 AM, "Astra only on sensitive Pass 1": `gpt-6.2-astra` takes only the sensitive cold
+  review. D7 also gave it the review briefs and the hardest Codex builds; `gpt-6.2-sol` takes
+  those now.
+- 10:45:54 AM, "Codex high but one; Claude as ruled", with 10:06:09 AM, "High; Extra High
+  sensitive": Codex seats run at `high` except the sensitive cold review, and Claude's review seats
+  at `high`, or `xhigh` on a sensitive pull request. D7 pinned every model seat it named at
+  `xhigh`, its cap, and named no effort for the Claude Planner.
+- 10:07:15 AM, "Fable on sensitive, else Opus": the Claude cold review of a Codex build. The 11:07:43
+  AM "Code and sensitive" moved code to `claude-fable-5-2`; his ruling 5 below moved it back.
+- 11:07:43 AM, "Opus 5.5 at xhigh": the pre-read is new, and runs only when Fable builds, so that
+  a Fable build is read on another model. "Yield first; Opus at start": the Fable share's yield,
+  and his leave to start a pull request on `claude-opus-5-5` at `xhigh` when the share is short.
+- 10:06:09 AM, "Leave them out": Cursor and Grok hold no seat. 10:26:02 AM, "As recommended": the
+  sensitive paths.
+- 3:50:20 PM, on BeniCheni/keel#65, "PM asks Beni (Recommended)": before a Fable build, the
+  Planner asks him whether a Fable cold review is waiting. That card ruled for keel. At 3:57:39 PM
+  he replied in the builder's session, "Yes, elenchus too", which adopted it here.
+
+**His 4 Dec rulings**, on the PM seat's cards during this pull request's review:
+
+- 11:14:19 AM, rulings 4a and 4b, both "Yes (Recommended)": an elenchus Fable cold review yields
+  to a waiting keel or Kickoff one, and an elenchus Fable build also waits for an elenchus one.
+- 11:14:19 AM, ruling 5, "Opus (Recommended)": the Claude cold review of a Codex-built code or docs
+  pull request runs on `claude-opus-5-5` at `high`.
+- 1:00:24 PM, "Fable (Recommended)": an ordinary Claude-built code pull request builds on
+  `claude-fable-5-2`, as his 11:07:43 AM card of 29 Nov had it. This is elenchus's choice: Kickoff's
+  Tier 2 and keel's non-sensitive slices build on `claude-opus-5-5` at `xhigh`.
+- 1:00:24 PM, "Yes (Recommended)": a pull request promoted to sensitive in its last round goes
+  from its fresh sensitive cold review straight to the synthesis and his ruling.
+- 1:00:24 PM, "Yes (Recommended)": a docs pull request's fix commits get a re-read. This is
+  elenchus's own choice, since `README.md` is its specification; Kickoff's Tier 1 has no re-read.
+
+Docs and code pull requests get one cold review, not the six passes, following the risk tiers Beni
+ruled on 22 Nov 2026.
 
 Carried from D7 unchanged: two vendors; the reviewing vendor writes the briefs; the cold review and
 the synthesis run on different models in fresh sessions, and the synthesis writes nothing; no
 vendor reviews its own launcher; a seat that yields to a usage limit resumes on the same model;
 `xhigh` is the cap. From Kickoff's README at `d7f7e6b`: only Beni lowers a tier.
 
-The builder's account, not ruled as such: that no seat falls back, which reads the card "Claude to
-Opus; Codex stops" together with "Yield first; Opus at start" and Beni's ruling of 29 Nov that a
-seat stopped by a usage limit waits and resumes on its model; the Planner's briefs at `high`,
-which D7 leaves open and #9's Planner ran at; any seat, not only a reviewer, raising the tier; the
-order a promoted head takes; and the optional `claude-haiku-5-5` searches, Beni's default model for
-read-only search.
+Proposed by the builder, not ruled as such: that no seat falls back, which reads the 10:07:15 AM
+card "Claude to Opus; Codex stops" together with "Yield first; Opus at start" and D7's
+resume-on-the-same-model rule; the Planner's briefs at `high`, which D7 leaves open and #9's
+Planner ran at; any seat, not only a reviewer, raising the tier; the order a promoted head takes
+before its last round; the optional `claude-haiku-5-5` searches, Beni's default model for
+read-only search; and the rules this pull request's own review added, which he rules on when he
+rules on it: sealed claims on every tier, the field-by-field route check, the pre-read's private
+reporting, and where a re-read starts.
 
 Kickoff's README named Codex the default builder at `d7f7e6b`; since BeniCheni/kickoff#411 merged
 as `70e8fa5` it names Claude, as this file does. To read the sources:
@@ -189,6 +208,8 @@ gh api 'repos/BeniCheni/kickoff/contents/docs/review-loop-proposal.md?ref=d7f7e6
 gh api 'repos/BeniCheni/kickoff/contents/README.md?ref=d7f7e6b' -H 'Accept: application/vnd.github.raw' | sed -n '339,341p;374,382p'
 gh api 'repos/BeniCheni/kickoff/contents/README.md?ref=70e8fa5' -H 'Accept: application/vnd.github.raw' | sed -n 372,388p
 gh api 'repos/BeniCheni/keel/contents/AGENTS.md?ref=2de0eab' -H 'Accept: application/vnd.github.raw' | sed -n 13,25p
+gh api 'repos/BeniCheni/kickoff/contents/README.md?ref=9fe7712' -H 'Accept: application/vnd.github.raw' | sed -n '384p;402,404p'
+gh api 'repos/BeniCheni/keel/contents/AGENTS.md?ref=aa69fd2' -H 'Accept: application/vnd.github.raw' | sed -n 20p
 gh api 'repos/BeniCheni/elenchus/contents/examples/kickoff.elenchus.json?ref=fbe4e38' -H 'Accept: application/vnd.github.raw' | jq -c '[.finding_flow, .gate.allowed_changes.reread_pass]'
 gh api 'repos/BeniCheni/kickoff/git/trees/d7f7e6b?recursive=1' --jq '[.tree[].path | select(test("^docs/review-loop-sprint-3-fix(-[0-9]+)?-prompt[.]md$"))] | length'
 gh api 'repos/BeniCheni/kickoff/git/trees/d7f7e6b?recursive=1' --jq '[.tree[].path | select(test("^docs/review-loop-sprint-3-synthesis(-[0-9]+)?-prompt[.]md$"))] | length'
