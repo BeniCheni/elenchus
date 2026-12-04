@@ -162,8 +162,9 @@ PM, on the PM seat's card, he confirmed them as this file quotes them ("Yes (Rec
 - 10:07:15 AM, "Fable on sensitive, else Opus": the Claude cold review of a Codex build, which puts
   docs on `claude-opus-5-5`. The 11:07:43 AM "Code and sensitive" moved code to `claude-fable-5-2`;
   his ruling 5 below moved code back.
-- 11:07:43 AM, "Opus 5.5 at xhigh": the pre-read is new, and runs only when Fable builds, so that
-  a Fable build is read on another model. "Yield first; Opus at start": the Fable share's yield,
+- 11:07:43 AM, "Opus 5.5 at xhigh": the pre-read is new. The card asked which model pre-reads a
+  Fable build, so that it is read on another model; the pre-read paragraph above says when one is
+  due. "Yield first; Opus at start": the Fable share's yield,
   and his leave to start a pull request on `claude-opus-5-5` at `xhigh` when the share is short.
 - 10:06:09 AM, "Leave them out": Cursor and Grok hold no seat. 10:26:02 AM, "As recommended": the
   sensitive paths.
