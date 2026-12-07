@@ -1,4 +1,4 @@
-import type { Config, FindingFlow, GateConfig, HandoffConfig, InstallConfig, SeatKind, VendorConfig } from "./types.js";
+import type { Config, FindingFlow, GateConfig, HandoffConfig, InstallConfig, PassRoute, SeatKind, VendorConfig } from "./types.js";
 
 const SEAT_KINDS: readonly SeatKind[] = ["writing", "read-only", "none"];
 
@@ -11,7 +11,7 @@ export function parseConfig(value: unknown): Config {
     throw new Error("config.passes is missing");
   }
   const passes = raw.passes.map((entry, index) => {
-    const pass = fields(entry, `config.passes[${index}]`, unknownKeys, ["id", "role", "seat", "seat_kind", "coverage"]);
+    const pass = fields(entry, `config.passes[${index}]`, unknownKeys, ["id", "role", "seat", "seat_kind", "coverage", "record_authors", "route"]);
     if (typeof pass.id !== "string" || pass.id.length === 0 || typeof pass.role !== "string" || typeof pass.seat !== "string") {
       throw new Error(`config.passes[${index}] needs id, role and seat`);
     }
@@ -25,6 +25,10 @@ export function parseConfig(value: unknown): Config {
       seat: pass.seat,
       ...(seatKind !== undefined ? { seat_kind: seatKind } : {}),
       ...(coverage !== undefined ? { coverage } : {}),
+      ...(pass.record_authors !== undefined
+        ? { record_authors: namedList(pass.record_authors, `config.passes[${index}].record_authors`, "login") }
+        : {}),
+      ...(pass.route !== undefined ? { route: parseRoute(pass.route, `config.passes[${index}].route`, unknownKeys) } : {}),
     };
   });
   if (new Set(passes.map((pass) => pass.id)).size !== passes.length) {
@@ -55,6 +59,22 @@ export function parseConfig(value: unknown): Config {
   };
   if (unknownKeys.length) config.unknownKeys = unknownKeys;
   return config;
+}
+
+function parseRoute(value: unknown, label: string, unknownKeys: string[]): PassRoute {
+  const raw = fields(value, label, unknownKeys, ["runtimes", "models", "efforts"]);
+  const route: PassRoute = {};
+  for (const key of ["runtimes", "models", "efforts"] as const) {
+    if (raw[key] !== undefined) route[key] = namedList(raw[key], `${label}.${key}`, "value");
+  }
+  if (Object.keys(route).length === 0) throw new Error(`${label} must name runtimes, models or efforts`);
+  return route;
+}
+
+function namedList(value: unknown, label: string, item: string): string[] {
+  const list = stringList(value, label);
+  if (list.length === 0) throw new Error(`${label} must name at least one ${item}`);
+  return list;
 }
 
 function parseFindingFlow(value: unknown, passIds: string[], unknownKeys: string[]): FindingFlow {
@@ -92,7 +112,7 @@ function parseGate(value: unknown, passIds: string[], unknownKeys: string[]): Ga
     };
   });
   const blockingUnverified = stringList(raw.blocking_unverified, `${label}.blocking_unverified`).map((rule) => {
-    if (rule !== "coverage" && rule !== "route") throw new Error(`${label}.blocking_unverified has unknown rule ${rule}`);
+    if (rule !== "coverage" && rule !== "route" && rule !== "model" && rule !== "effort") throw new Error(`${label}.blocking_unverified has unknown rule ${rule}`);
     return rule;
   });
   const changes = raw.allowed_changes === undefined

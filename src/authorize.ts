@@ -8,6 +8,9 @@ import type { CheckItem } from "./types.js";
 
 type AuthorizationConfig = { baseRef: string; baseSha: string };
 
+/** A standing record as the operator reads it before the key: which login posted which pass. */
+export type StandingRecord = { pass: string; comment: number; postedBy: string };
+
 type AuthorizeResult = AuthorizationConfig & ({ ok: false; items: CheckItem[] } | {
   ok: true;
   head: string;
@@ -20,11 +23,23 @@ export async function authorize(
   gh: GhClient,
   repo: string,
   pr: number,
-  options: { dryRun?: boolean; keychainService?: string; app?: AppStatusClient } = {},
+  options: {
+    dryRun?: boolean;
+    keychainService?: string;
+    app?: AppStatusClient;
+    /** Called once the review is loaded, before any decision and before the key is read. */
+    onReview?: (review: AuthorizationConfig & { records: StandingRecord[] }) => void;
+  } = {},
 ): Promise<AuthorizeResult> {
   const state = await loadReview(gh, repo, pr);
   const { baseRef, baseSha } = state;
   const config = { baseRef, baseSha };
+  options.onReview?.({
+    ...config,
+    records: state.passes.flatMap((pass) => pass.outcome.kind === "recorded"
+      ? [{ pass: pass.id, comment: pass.outcome.posting.id, postedBy: pass.outcome.authorLogin }]
+      : []),
+  });
   const gate = state.config.gate;
   const configErrors = (state.config.unknownKeys ?? []).map((key) => `unknown key ${key}`);
   if (!gate) configErrors.push("config has no gate");
@@ -43,8 +58,9 @@ export async function authorize(
     ],
   };
   const blocking = new Set<string>(gate.blocking_unverified);
-  const items = check.filter(({ severity, rule }) =>
-    severity === "fail" || (severity === "unverified" && blocking.has(rule)) || rule === "record replacement",
+  const items = check.filter(({ severity, rule, field }) =>
+    severity === "fail" || rule === "record replacement" ||
+    (severity === "unverified" && (blocking.has(rule) || (field !== undefined && blocking.has(field)))),
   );
   if (state.pull.merged || state.pull.state === "closed") {
     items.push({ severity: "fail", rule: "pr", message: "pull request is closed" });

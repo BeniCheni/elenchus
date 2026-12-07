@@ -71,7 +71,13 @@ export type PassConfig = {
    * A record that reports none is UNVERIFIED under `true` and fails under `"required"`.
    */
   coverage?: boolean | "required";
+  /** GitHub logins whose comments count as this pass's record. Absent: the top-level `record_authors`. */
+  record_authors?: string[];
+  /** What this pass's record must name as its runtime and as its requested model and effort. */
+  route?: PassRoute;
 };
+
+export type PassRoute = { runtimes?: string[]; models?: string[]; efforts?: string[] };
 
 export type InstallConfig = { dir: string; lockfile: string };
 
@@ -125,7 +131,8 @@ export type GateConfig = {
   context: string;
   app_id?: number;
   required_checks: RequiredCheck[];
-  blocking_unverified: ("coverage" | "route")[];
+  /** `route` blocks on every unreported route value; `model` and `effort` block on that value alone. */
+  blocking_unverified: ("coverage" | "route" | "model" | "effort")[];
   allowed_changes?: AllowedChanges;
 };
 
@@ -133,7 +140,7 @@ export type Config = {
   passes: PassConfig[];
   vendors: Record<string, VendorConfig>;
   retry_cap: number;
-  /** GitHub logins whose comments may carry seat records. */
+  /** GitHub logins whose comments may carry seat records, for every pass that names none of its own. */
   record_authors: string[];
   /** Neutral command prefixes prep renders into each vendor's deny profile. */
   forbidden?: string[];
@@ -322,4 +329,6 @@ export type CheckItem = {
   finding?: string;
   comment?: string;
   message: string;
+  /** On an UNVERIFIED route item: the value the record did not report. Not printed. */
+  field?: "model" | "effort";
 };

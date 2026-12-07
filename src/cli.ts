@@ -156,8 +156,13 @@ async function main(argv: string[]): Promise<void> {
     const result = await authorize(gh, target.repo, target.pr, {
       dryRun: flags.dryRun,
       keychainService: flags.appKeychainService,
+      onReview({ baseRef, baseSha, records }) {
+        process.stdout.write(`configuration: base ${baseRef} ${baseSha}\n`);
+        for (const { pass, comment, postedBy } of records) {
+          process.stdout.write(`record: pass ${pass} comment ${comment} posted by ${postedBy || "unknown"}\n`);
+        }
+      },
     });
-    process.stdout.write(`configuration: base ${result.baseRef} ${result.baseSha}\n`);
     if (result.items.length) process.stdout.write(formatCheck(result.items));
     if (!result.ok) {
       process.exitCode = 1;

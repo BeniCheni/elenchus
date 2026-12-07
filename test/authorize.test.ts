@@ -6,6 +6,7 @@ import { AppStatusClient } from "../src/app-status.js";
 import { authorize } from "../src/authorize.js";
 import type { GhClient } from "../src/gh.js";
 import { loadReview } from "../src/load.js";
+import { formatCheck } from "../src/format.js";
 import { buildCheck, buildStatus } from "../src/report.js";
 import type { Config, GateConfig, SeatRecord } from "../src/types.js";
 import { comment, fenced, kickoffConfig } from "./graph.js";
@@ -1101,4 +1102,77 @@ it("refuses a synthesis posted before an earlier pass's standing record, though 
   ]);
   const current = world({ ...options, records: [...records, record("synthesis", reread), record("ruling", reread)] });
   expect(await authorize(current.gh, repo, 1, { dryRun: true })).toMatchObject({ ok: true, posted: false, items: [] });
+});
+
+describe("15: the gate blocks on an unreported model without blocking on an unreported effort", () => {
+  const passes = ["cold", "synthesis", "ruling"];
+  const at = (id: number) => `https://github.com/BeniCheni/elenchus/pull/1#issuecomment-${id}`;
+  const model = { requested: "claude-fable-5-2", observed: "claude-fable-5-2", source: "session transcript" };
+  const effort = { requested: "xhigh", observed: "xhigh", source: "session transcript" };
+  const block = (rules: GateConfig["blocking_unverified"]) => (config: Config) => { config.gate!.blocking_unverified = rules; };
+  const decide = (rules: GateConfig["blocking_unverified"], change: Partial<SeatRecord>) =>
+    authorize(world({ records: passes.map((pass) => record(pass, change)), configure: block(rules) }).gh, repo, 1, { dryRun: true });
+  const lines = (field: string) => `${passes.map((pass, i) => `UNVERIFIED route pass ${pass} ${at(i + 1)} ${field} not reported`).join("\n")}\n`;
+
+  it("serves a head whose records report the model and not the effort when only model blocks", async () => {
+    expect(await decide(["model"], { model })).toMatchObject({ ok: true, posted: false, items: [] });
+    const refused = await decide(["model"], { effort });
+    expect(refused.ok).toBe(false);
+    expect(formatCheck(refused.items)).toBe(lines("model"));
+  });
+
+  it("blocks on the effort alone when only effort is named", async () => {
+    expect(await decide(["effort"], { effort })).toMatchObject({ ok: true, posted: false, items: [] });
+    const refused = await decide(["effort"], { model });
+    expect(refused.ok).toBe(false);
+    expect(formatCheck(refused.items)).toBe(lines("effort"));
+  });
+
+  it("keeps route blocking on both, and blocks on neither when nothing is named", async () => {
+    const both = await decide(["route"], {});
+    expect(formatCheck(both.items)).toBe(passes.flatMap((pass, i) => ["model", "effort"]
+      .map((field) => `UNVERIFIED route pass ${pass} ${at(i + 1)} ${field} not reported`)).join("\n") + "\n");
+    expect(await decide([], {})).toMatchObject({ ok: true, items: [] });
+  });
+
+  it("refuses a rule it does not know", async () => {
+    await expect(decide(["speed" as "model"], {})).rejects.toThrow("config.gate.blocking_unverified has unknown rule speed");
+  });
+});
+
+describe("14: authorize lists each standing record's pass, comment id and poster", () => {
+  type Listed = { baseRef: string; baseSha: string; records: { pass: string; comment: number; postedBy: string }[] };
+  const corrected = [
+    record("cold"), record("cold", { not_verified: ["the second posting stands"] }), record("synthesis"), record("ruling"),
+  ];
+  const standing = [
+    { pass: "cold", comment: 2, postedBy: "BeniCheni" },
+    { pass: "synthesis", comment: 3, postedBy: "BeniCheni" },
+    { pass: "ruling", comment: 4, postedBy: "BeniCheni" },
+  ];
+
+  it("hands the list over before the key is read", async () => {
+    await withLocalApp(async (origin) => {
+      const listed: Listed[] = [];
+      const atKeyRead: Listed[] = [];
+      const app = new AppStatusClient(origin, async () => {
+        atKeyRead.push(...listed);
+        return privateKey;
+      });
+      const result = await authorize(world({ records: corrected }).gh, repo, 1, {
+        app, keychainService: service, onReview: (review) => { listed.push(review); },
+      });
+      expect(result).toMatchObject({ ok: true, posted: true });
+      expect(atKeyRead).toEqual([{ baseRef: "trunk", baseSha: sha, records: standing }]);
+    });
+  });
+
+  it("lists what stands when it refuses, and leaves out a pass with no record", async () => {
+    const listed: Listed[] = [];
+    const result = await authorize(world({ records: corrected.slice(0, 3) }).gh, repo, 1, {
+      dryRun: true, onReview: (review) => { listed.push(review); },
+    });
+    expect(result.ok).toBe(false);
+    expect(listed).toEqual([{ baseRef: "trunk", baseSha: sha, records: standing.slice(0, 2) }]);
+  });
 });

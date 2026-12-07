@@ -175,7 +175,8 @@ it("runs authorize dry-run through dist/cli.js in the repository", () => {
   const result = authorizeCli();
   expect(result.status, result.stderr).toBe(0);
   const base = `configuration: base trunk ${"1".repeat(40)}\n`;
-  expect(result.stdout).toBe(`${base}would post kickoff/360 success on ${"1".repeat(40)}\n`);
+  const posters = ["0", "synthesis", "ruling"].map((pass, i) => `record: pass ${pass} comment ${i + 1} posted by BeniCheni\n`).join("");
+  expect(result.stdout).toBe(`${base}${posters}would post kickoff/360 success on ${"1".repeat(40)}\n`);
   for (const [options, expected] of [
     [{ red: true }, /FAIL ci verify .*failure/],
     [{ incomplete: true }, /FAIL records pass 0 no valid record/],

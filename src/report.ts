@@ -199,6 +199,7 @@ export function buildCheck(state: ReviewState): CheckItem[] {
     }
   }
   checkChain(state, items);
+  checkReadOnlyCommits(state, items);
   checkLaterRejections(state, items);
   checkFindings(state, items);
   checkEveryId(state, items);
@@ -447,10 +448,43 @@ function checkEveryId(state: ReviewState, items: CheckItem[]): void {
 function checkRoutes(state: ReviewState, items: CheckItem[]): void {
   for (const pass of state.passes) {
     if (pass.outcome.kind !== "recorded") continue;
-    const record = pass.outcome.record;
+    const { record, commentUrl: comment } = pass.outcome;
     const vendor = vendorForRuntime(state.config, record.runtime);
     checkObserved(items, pass, "model", record.model, vendor?.vendor.models);
     checkObserved(items, pass, "effort", record.effort, vendor?.vendor.efforts);
+    // The pass's own route holds what the seat was asked to run; the vendor table above holds what it observed.
+    const route = state.config.passes.find(({ id }) => id === pass.id)?.route;
+    if (!route) continue;
+    const fail = (message: string) => items.push({ severity: "fail", rule: "route", pass: pass.id, comment, message });
+    const listed = (values: string[]) => values.join(", ");
+    if (route.runtimes && !route.runtimes.includes(record.runtime)) {
+      fail(`runtime ${record.runtime} is not in pass ${pass.id}'s route (${listed(route.runtimes)})`);
+    }
+    for (const [field, allowed, requested] of [
+      ["model", route.models, record.model.requested], ["effort", route.efforts, record.effort.requested],
+    ] as const) {
+      if (!allowed || (requested !== null && allowed.includes(requested))) continue;
+      fail(requested === null
+        ? `${field} requested nothing; pass ${pass.id}'s route is ${listed(allowed)}`
+        : `${field} requested ${requested} is not in pass ${pass.id}'s route (${listed(allowed)})`);
+    }
+  }
+}
+
+/** A seat that only reads adds no commit, so its record lists none. */
+function checkReadOnlyCommits(state: ReviewState, items: CheckItem[]): void {
+  for (const pass of state.passes) {
+    if (pass.outcome.kind !== "recorded") continue;
+    if (state.config.passes.find(({ id }) => id === pass.id)?.seat_kind !== "read-only") continue;
+    const commits = pass.outcome.record.commits;
+    if (commits.length === 0) continue;
+    items.push({
+      severity: "fail",
+      rule: "commits",
+      pass: pass.id,
+      comment: pass.outcome.commentUrl,
+      message: `pass ${pass.id} is a read-only seat and its record lists ${commits.length} commit${commits.length === 1 ? "" : "s"}: ${commits.join(", ")}`,
+    });
   }
 }
 
@@ -479,6 +513,7 @@ function checkObserved(
       pass: pass.id,
       comment: pass.outcome.commentUrl,
       message: `${field} ${source === "not reported" || source === "absent" || source === "request not stated" ? source : `source ${source}`}`,
+      field,
     });
     return;
   }

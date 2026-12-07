@@ -123,15 +123,20 @@ function parseAttempts(
   const slotByPass = new Map<string, RecordedPosting>();
   const notices: Notice[] = [];
   const unreadable: UnreadableEvent[] = [];
+  // A pass that names its own logins is held to them; every other pass to the top-level list.
+  const posters = new Set([...config.record_authors, ...config.passes.flatMap((pass) => pass.record_authors ?? [])]);
+  const mayPost = (login: string, pass: string) =>
+    (config.passes.find(({ id }) => id === pass)?.record_authors ?? config.record_authors).includes(login);
+  const ignore = (comment: GhComment, login: string, pass?: string) => notices.push({
+    rule: "record_authors",
+    commentUrl: comment.html_url,
+    message: `comment by ${login || "unknown"} ignored for ${pass === undefined ? "" : `pass ${pass} `}records`,
+  });
   for (const comment of ordered) {
     const login = comment.user?.login ?? "";
     const body = comment.body ?? "";
-    if (!config.record_authors.includes(login)) {
-      if (hasJsonFence(body)) notices.push({
-        rule: "record_authors",
-        commentUrl: comment.html_url,
-        message: `comment by ${login || "unknown"} ignored for records`,
-      });
+    if (!posters.has(login)) {
+      if (hasJsonFence(body)) ignore(comment, login);
       continue;
     }
     const raw = extractRecord(body);
@@ -151,7 +156,8 @@ function parseAttempts(
       const reason = `invalid JSON: ${message}`;
       const guessed = guessPass(raw);
       if (guessed !== null && known.has(guessed)) {
-        attempts.push(failedAttempt(comment, guessed, reason));
+        if (mayPost(login, guessed)) attempts.push(failedAttempt(comment, guessed, reason));
+        else ignore(comment, login, guessed);
       } else {
         countUnreadable(unreadable, attempts, config, comment, reason);
       }
@@ -168,6 +174,10 @@ function parseAttempts(
     const result = validateSeatRecord(value);
     const pass = passField(value);
     if (pass !== null && (known.has(pass) || result.ok)) {
+      if (!mayPost(login, pass)) {
+        ignore(comment, login, pass);
+        continue;
+      }
       const record = result.ok ? result.record : null;
       const prior = latestByPass.get(pass);
       let reason = record ? rereadError(record, prior?.record) : (result.ok ? null : result.reason);
@@ -269,7 +279,9 @@ function countUnreadable(
   comment: GhComment,
   reason: string,
 ): void {
-  const target = config.passes.find((pass) => !attempts.some((attempt) => attempt.pass === pass.id && attempt.valid))?.id ?? null;
+  const open = config.passes.find((pass) => !attempts.some((attempt) => attempt.pass === pass.id && attempt.valid));
+  // A record that names no pass counts against the first open pass only when its poster may post that pass.
+  const target = open && (open.record_authors ?? config.record_authors).includes(comment.user?.login ?? "") ? open.id : null;
   unreadable.push({ commentUrl: comment.html_url, reason, target });
   if (target === null) return;
   attempts.push(failedAttempt(comment, target, reason));
