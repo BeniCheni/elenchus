@@ -270,6 +270,11 @@ export type ReviewState = {
   notices: Notice[];
   unreadable: Unreadable[];
   inProgressPass: string | null;
+  /**
+   * Set when the head is past the last record's output_sha while the next pass, which has
+   * no record, does not write, and no reviewed boundary is configured to judge the commits.
+   */
+  headPast: { pass: string; output: string; next: string } | null;
 };
 
 export type StatusPass = {

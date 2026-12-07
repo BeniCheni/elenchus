@@ -14,7 +14,8 @@ import type {
   VendorConfig,
 } from "./types.js";
 
-export function buildStatus(state: ReviewState): StatusView {
+/** `head` is what the head compare found past the reviewed boundary (gate-review's checkHeadChanges). */
+export function buildStatus(state: ReviewState, head: CheckItem[] = []): StatusView {
   const firstOpen = state.passes.find((pass) => pass.outcome.kind !== "recorded");
   const notices = state.notices.filter(({ rule }) => rule === "config" || rule === "record replacement");
   return {
@@ -31,7 +32,7 @@ export function buildStatus(state: ReviewState): StatusView {
       comment_url: commentOf(pass),
       reason: pass.outcome.kind === "rejected" ? pass.outcome.reason : null,
     })),
-    next: nextStep(state, firstOpen),
+    next: nextStep(state, firstOpen, head),
     headNote: headNote(state),
     unreadable: state.unreadable,
     merged: state.pull.merged === true,
@@ -61,26 +62,59 @@ function commentOf(pass: PassState): string | null {
   return null;
 }
 
-function nextStep(state: ReviewState, firstOpen: PassState | undefined): StatusView["next"] {
+function nextStep(state: ReviewState, firstOpen: PassState | undefined, head: CheckItem[]): StatusView["next"] {
+  const usual = usualStep(state, firstOpen);
+  const named = (pass: PassState, blocked: string): StatusView["next"] =>
+    ({ step: pass.id, seat: pass.seat, role: pass.role, blocked, options: null });
+  // A moved head comes first only where it concerns a pass before the one the review would name.
+  const past = state.passes.find(({ id }) => id === state.headPast?.pass);
+  if (past && state.passes.indexOf(past) < usual.at) return named(past, headPastMessage(state));
+  const reread = head.find(({ severity, rule }) => severity === "fail" && rule === "head");
+  const rereadId = state.config.gate?.allowed_changes?.reread_pass ?? state.passes.at(-1)?.id;
+  const rereadPass = state.passes.find(({ id }) => id === rereadId);
+  // A writing pass at work records first: its commits are what the re-read will read.
+  if (reread && rereadPass && !usual.atWork && state.passes.indexOf(rereadPass) < usual.at) {
+    return named(rereadPass, reread.message);
+  }
+  return usual.next;
+}
+
+function headPastMessage(state: ReviewState): string {
+  const past = state.headPast!;
+  return `head ${state.head} is past the last record's output_sha ${past.output} (pass ${past.pass}) and pass ${past.next} does not write; the commits after it need a re-read`;
+}
+
+/** The step the records alone name, with the position of the pass it concerns. */
+function usualStep(
+  state: ReviewState, firstOpen: PassState | undefined,
+): { next: StatusView["next"]; at: number; atWork?: true } {
   const ruling = checkRuling(state);
-  // Schema items are in configured order. A finding always needs the ruling seat.
-  const schema = state.config.gate ? ruling?.schema[0] : undefined;
-  const issue = schema ?? ruling?.findings[0];
-  const pass = schema ? state.passes.find(({ id }) => id === schema.pass) : ruling?.pass;
+  // Schema items are in configured order. A stale synthesis re-reads before its
+  // findings go to the ruling seat, which a finding always needs.
+  const first = (state.config.gate ? ruling?.schema[0] : undefined) ?? ruling?.synthesis[0];
+  const issue = first ?? ruling?.findings[0];
+  const pass = first ? state.passes.find(({ id }) => id === first.pass) : ruling?.pass;
   if (issue && pass && (!firstOpen || state.passes.indexOf(firstOpen) > state.passes.indexOf(pass)
       || (firstOpen === pass && firstOpen.outcome.kind === "absent"))) {
     const { id, seat, role } = pass;
-    return { step: id, seat, role, blocked: issue.message, options: null };
+    return { next: { step: id, seat, role, blocked: issue.message, options: null }, at: state.passes.indexOf(pass) };
   }
-  if (!firstOpen) {
-    return {
-      step: "authorize",
-      seat: null,
-      role: null,
-      blocked: state.config.gate ? "authorization required" : "no gate configured",
-      options: null,
-    };
-  }
+  if (!firstOpen) return { next: authorizeStep(state), at: Infinity };
+  const open = openStep(state, firstOpen);
+  return { next: open, at: state.passes.indexOf(firstOpen), ...(open.options ? { atWork: true as const } : {}) };
+}
+
+function authorizeStep(state: ReviewState): StatusView["next"] {
+  return {
+    step: "authorize",
+    seat: null,
+    role: null,
+    blocked: state.config.gate ? "authorization required" : "no gate configured",
+    options: null,
+  };
+}
+
+function openStep(state: ReviewState, firstOpen: PassState): StatusView["next"] {
   if (firstOpen.outcome.kind === "rejected") {
     if (firstOpen.outcome.failures > state.config.retry_cap) {
       return {
@@ -173,6 +207,7 @@ export function buildCheck(state: ReviewState): CheckItem[] {
   checkPostedBy(state, items);
   checkPullNumber(state, items);
   if (!state.pull.merged) checkCoverage(state, items);
+  if (state.headPast) items.push({ severity: "fail", rule: "head", message: headPastMessage(state) });
   for (const item of state.unreadable) {
     if (item.attached) continue;
     items.push({

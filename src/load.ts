@@ -31,13 +31,16 @@ export async function loadReview(
 ): Promise<ReviewState> {
   const pull = (await gh.get(`/repos/${repo}/pulls/${pr}`)) as GhPull;
   if (pull.number !== pr) throw new Error(`GitHub returned pull request ${pull.number} for ${pr}`);
-  const [baseSha, comments] = await Promise.all([
+  const [{ sha: baseSha, fromMerge }, comments] = await Promise.all([
     reviewBase(gh, repo, pull),
     gh.get(`/repos/${repo}/issues/${pr}/comments?per_page=100`, { paginate: true }) as Promise<GhComment[]>,
   ]);
   const config = configOverride ?? await readConfig(gh, repo, baseSha).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`configuration: base ${pull.base.ref} ${baseSha}\n${message}`);
+    const merged = fromMerge
+      ? `\nthis pull request is merged, so its configuration is read from its merge commit's first parent, ${baseSha}; status and check read another with --config <file>`
+      : "";
+    throw new Error(`configuration: base ${pull.base.ref} ${baseSha}\n${message}${merged}`);
   });
   const known = new Set(config.passes.map((pass) => pass.id));
   const { attempts, notices, unreadable } = parseAttempts(comments, config, known);
@@ -74,20 +77,22 @@ export async function loadReview(
     notices: [...(config.unknownKeys ?? []).map((key) => ({ rule: "config", message: `unknown key ${key}` })), ...notices],
     unreadable: listedUnreadable(unreadable, compared.passes),
     inProgressPass: compared.inProgressPass,
+    headPast: compared.headPast,
   };
 }
 
-async function reviewBase(gh: GhClient, repo: string, pull: GhPull): Promise<string> {
+async function reviewBase(gh: GhClient, repo: string, pull: GhPull): Promise<{ sha: string; fromMerge: boolean }> {
   if (pull.merged) {
-    if (!pull.merge_commit_sha) return pull.base.sha;
+    if (!pull.merge_commit_sha) return { sha: pull.base.sha, fromMerge: false };
     const merge = await gh.get(`/repos/${repo}/commits/${encodeURIComponent(pull.merge_commit_sha)}`) as {
       parents?: { sha: string }[];
     };
-    return merge.parents?.[0]?.sha ?? pull.base.sha;
+    const parent = merge.parents?.[0]?.sha;
+    return parent ? { sha: parent, fromMerge: true } : { sha: pull.base.sha, fromMerge: false };
   }
   const ref = encodeURIComponent(`heads/${pull.base.ref}`);
   const tip = await gh.get(`/repos/${repo}/commits/${ref}`) as { sha: string };
-  return tip.sha;
+  return { sha: tip.sha, fromMerge: false };
 }
 
 async function readConfig(gh: GhClient, repo: string, ref: string): Promise<Config> {
@@ -396,7 +401,7 @@ async function attachGit(
   config: Config,
   compare: CompareCommits,
   options: { ranges: boolean; merged: boolean },
-): Promise<{ passes: PassState[]; inProgressPass: string | null }> {
+): Promise<{ passes: PassState[]; inProgressPass: string | null; headPast: ReviewState["headPast"] }> {
   const isAncestorOrEqual = async (ancestor: string, descendant: string): Promise<boolean> => {
     if (sameSha(ancestor, descendant)) return true;
     const result = await compare(ancestor, descendant);
@@ -438,15 +443,27 @@ async function attachGit(
 
   const firstGap = next.find((pass) => pass.outcome.kind !== "recorded");
   let inProgressPass: string | null = null;
+  let headPast: ReviewState["headPast"] = null;
   if (!options.merged && firstGap?.outcome.kind === "absent") {
     const index = next.indexOf(firstGap);
-    const previous = index > 0 ? next[index - 1] : undefined;
+    const kind = config.passes.find(({ id }) => id === firstGap.id)?.seat_kind;
+    const writes = kind !== "read-only" && kind !== "none";
+    // Commits ahead of a pass that writes are that pass at work. Ahead of one that does
+    // not, they are in no record: the last record's output is what the head has passed.
+    // Where a reviewed boundary stands, the head rule judges the commits after it instead.
+    const last = writes ? undefined : rereadBoundary(config, next) ? undefined : timeline.at(-1)?.record;
+    const previous = writes
+      ? (index > 0 ? next[index - 1] : undefined)
+      : next.find(({ id }) => id === last?.pass);
     if (previous?.outcome.kind === "recorded") {
-      const output = previous.outcome.record.output_sha;
+      const output = last?.output_sha ?? previous.outcome.record.output_sha;
       if (!sameSha(output, head)) {
         try {
           const result = await compare(output, head);
-          if (result.status === "ahead") inProgressPass = firstGap.id;
+          if (result.status === "ahead") {
+            if (writes) inProgressPass = firstGap.id;
+            else headPast = { pass: previous.id, output, next: firstGap.id };
+          }
         } catch (error) {
           if (!(error instanceof UnresolvedSha)) throw error;
           const at = next.indexOf(previous);
@@ -456,7 +473,7 @@ async function attachGit(
       }
     }
   }
-  return { passes: next, inProgressPass };
+  return { passes: next, inProgressPass, headPast };
 }
 
 async function rereadChainError(

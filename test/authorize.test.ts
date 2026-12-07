@@ -1081,3 +1081,24 @@ it.each([
   ], baseRef: "trunk", baseSha: sha });
   expect(calls.some((call) => call.includes("check-runs"))).toBe(false);
 });
+
+it("refuses a synthesis posted before an earlier pass's standing record, though the head rule allows the commit (F7)", async () => {
+  const at = (id: number) => `https://github.com/BeniCheni/elenchus/pull/1#issuecomment-${id}`;
+  const reread = { reread: true as const, input_sha: rereadHead, output_sha: rereadHead };
+  const records = [
+    ...fullPasses.map((pass) => record(pass)),
+    record("reply", { reread: true, output_sha: rereadHead, commits: [rereadHead] }),
+  ];
+  const options = { allPasses: fullPasses, boundary: "synthesis", head: rereadHead, changedPath: "docs/notes.md" };
+  const stale = await authorize(world({ ...options, records }).gh, repo, 1, { dryRun: true });
+  expect(stale.ok).toBe(false);
+  expect(stale.items).toEqual([
+    {
+      severity: "fail", rule: "ruling", pass: "synthesis", comment: at(5),
+      message: `pass reply record ${at(8)} was posted after the standing synthesis ${at(5)}; pass synthesis re-reads`,
+    },
+    { severity: "notice", rule: "head", message: `${rereadHead} allowed shape: only configured paths` },
+  ]);
+  const current = world({ ...options, records: [...records, record("synthesis", reread), record("ruling", reread)] });
+  expect(await authorize(current.gh, repo, 1, { dryRun: true })).toMatchObject({ ok: true, posted: false, items: [] });
+});

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { GhClient } from "../src/gh.js";
 import { formatCheck, formatStatus } from "../src/format.js";
-import { checkHead } from "../src/gate-review.js";
+import { checkHead, checkHeadChanges } from "../src/gate-review.js";
 import { loadReview } from "../src/load.js";
 import { buildCheck, buildStatus } from "../src/report.js";
 
@@ -25,7 +25,7 @@ describe("captured replay at P9", () => {
     const calls: string[] = [];
     const gh = fixtureGh(calls);
     const state = await loadReview(gh, "BeniCheni/elenchus", 1, undefined, { gateStatus: true });
-    const status = formatStatus(buildStatus(state));
+    const status = formatStatus(buildStatus(state, await checkHeadChanges(gh, state)));
     const check = formatCheck([...buildCheck(state), ...await checkHead(gh, state)]);
     expect(status).toBe(readFileSync(path.join(dir, "status.txt"), "utf8"));
     expect(check).toBe(readFileSync(path.join(dir, "check.txt"), "utf8"));

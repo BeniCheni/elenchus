@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { formatStatus } from "../src/format.js";
+import { checkHeadChanges } from "../src/gate-review.js";
+import type { GhClient } from "../src/gh.js";
+import { loadReview } from "../src/load.js";
+import { buildStatus } from "../src/report.js";
+import type { Config, SeatRecord } from "../src/types.js";
+import { graphGh } from "./graph.js";
+import { A, B, C, comments, laterRound, nodes, rec, review, roundOne, shapeConfig, url, Z } from "./kickoff-shape.js";
+
+const fails = (check: string) => check.split("\n").filter((line) => line.startsWith("FAIL "));
+const next = (status: string) => status.slice(status.indexOf("\nnext: ") + 1);
+
+describe("F6: check reports a head past the last record when the next pass does not write", () => {
+  const config = shapeConfig();
+  const cold = [rec("0", A, A), rec("1", A, A, ["1"])];
+  const past = `head ${B} is past the last record's output_sha ${A} (pass 1) and pass 1.5 does not write; the commits after it need a re-read`;
+
+  it("fails check and names the last record's pass in status, where status alone said in progress", async () => {
+    const moved = await review(cold, config, B);
+    expect(moved.check).toBe(`FAIL head ${past}\n`);
+    expect(moved.status).toContain("pass 1.5: not recorded, rebuttal brief, seat briefing\n");
+    expect(next(moved.status)).toBe(`next: 1\nseat: reviewer\nrole: cold review\nblocked: ${past}\n`);
+  });
+
+  it("passes once the last record's pass re-reads at the head", async () => {
+    const reread = await review([...cold, rec("1", B, B, ["1"], { reread: true })], config, B);
+    expect(reread.check).toBe("ok\n");
+    expect(next(reread.status)).toBe("next: 1.5\nseat: briefing\nrole: rebuttal brief\nblocked: no record for pass 1.5\n");
+  });
+
+  it("still reads commits before a writing pass as that pass in progress", async () => {
+    const writing = await review([...cold, rec("1.5", A, A)], config, B);
+    expect(writing.check).toBe("ok\n");
+    expect(writing.status).toContain("pass 2: in progress, rebuttal, seat builder\n");
+    expect(next(writing.status)).toBe(
+      "next: 2\nseat: builder\nrole: rebuttal\nblocked: commits pushed after pass 1.5 and pass 2 has no record\noptions: wait, or re-route\n",
+    );
+  });
+
+  it("says so with the head two commits past every record, where status named the ruling and check printed ok", async () => {
+    const one = roundOne({ p1: ["1"], p2: ["1"], p25: ["1"] });
+    const pushed = await review(one, config, C);
+    const message = `head ${C} is past the last record's output_sha ${B} (pass 2.5) and pass 3 does not write; the commits after it need a re-read`;
+    expect(pushed.check).toBe(`FAIL head ${message}\n`);
+    expect(pushed.status).toContain("pass 3: not recorded, adjudication, seat CEO\n");
+    expect(next(pushed.status)).toBe(`next: 2.5\nseat: synthesis\nrole: synthesis\nblocked: ${message}\n`);
+  });
+});
+
+describe("F7: status names the synthesis while an earlier pass's record stands after it", () => {
+  const config = shapeConfig();
+  const one = roundOne({ p1: ["1"], p2: ["1"], p25: ["1"] });
+  const second = laterRound(2, { p2: ["1"], p25: ["1"] }, false);
+
+  it("names pass 2.5 after round two's pass 2 record, and the ruling once pass 2.5 has re-read", async () => {
+    const stale = await review([...one, second[0]!], config);
+    expect(stale.check).toBe("ok\n");
+    expect(next(stale.status)).toBe(
+      `next: 2.5\nseat: synthesis\nrole: synthesis\nblocked: pass 2 record ${url(6)} was posted after the standing synthesis ${url(5)}; pass 2.5 re-reads\n`,
+    );
+    const current = await review([...one, ...second], config);
+    expect(next(current.status)).toBe(
+      `next: 3\nseat: CEO\nrole: adjudication\nblocked: no valid ruling follows the standing synthesis ${url(7)}\n`,
+    );
+  });
+});
+
+describe("25-15: status compares the head and names the re-read check asks for", () => {
+  const gate = {
+    context: "review", required_checks: [{ name: "verify" }], blocking_unverified: [],
+    allowed_changes: { paths: ["docs/**"], reread_pass: "2.5" },
+  };
+  const blob = (digit: string) => digit.repeat(40);
+  const code = [{ path: "src/app.ts", type: "blob", mode: "100644", sha: blob("1") }];
+  const trees: Record<string, unknown[]> = {
+    [B]: code,
+    [C]: [{ ...code[0]!, sha: blob("2") }],
+    docs: [...code, { path: "docs/notes.md", type: "blob", mode: "100644", sha: blob("3") }],
+  };
+
+  async function status(records: SeatRecord[], config: Config, head: string, headTree = head) {
+    const inner = graphGh({ head, baseSha: Z, baseRef: "main", nodes, comments: comments(records) });
+    const gh: GhClient = {
+      async get(path, options) {
+        const tree = path.match(/\/git\/trees\/([0-9a-f]{40})\?recursive=1$/)?.[1];
+        if (tree) return { tree: trees[tree === head ? headTree : tree] ?? [], truncated: false };
+        return inner.get(path, options);
+      },
+    };
+    const state = await loadReview(gh, "BeniCheni/elenchus", 1, config, { ranges: false });
+    const changes = await checkHeadChanges(gh, state);
+    return { changes, next: next(formatStatus(buildStatus(state, changes))) };
+  }
+
+  const gated = shapeConfig({ top: { gate } });
+  const ruled = roundOne({ p1: ["1"], p2: ["1"], p25: ["1"], p3: ["1"] });
+  const needs = `${C} needs a pass 2.5 re-read at ${C}`;
+
+  it("names pass 2.5 for a code commit after the ruling, where status named authorize", async () => {
+    const moved = await status(ruled, gated, C);
+    expect(moved.changes).toEqual([{ severity: "fail", rule: "head", message: needs }]);
+    expect(moved.next).toBe(`next: 2.5\nseat: synthesis\nrole: synthesis\nblocked: ${needs}\n`);
+  });
+
+  it("goes on to the ruling and then to authorize as the re-reads are recorded", async () => {
+    const reread = [...ruled, rec("2.5", C, C, ["1"], { reread: true })];
+    expect((await status(reread, gated, C)).next).toBe(
+      `next: 3\nseat: CEO\nrole: adjudication\nblocked: ruling ${url(6)} precedes the standing synthesis ${url(7)}\n`,
+    );
+    const settled = [...reread, rec("3", C, C, ["1"], { reread: true })];
+    expect((await status(settled, gated, C)).next).toBe("next: authorize\nblocked: authorization required\n");
+  });
+
+  it("names nothing for a commit of an allowed shape", async () => {
+    const docs = await status(ruled, gated, C, "docs");
+    expect(docs.changes).toEqual([{ severity: "notice", rule: "head", message: `${C} allowed shape: only configured paths` }]);
+    expect(docs.next).toBe("next: authorize\nblocked: authorization required\n");
+  });
+
+  it("keeps the re-read pass's own blocker, as on the captured replay", async () => {
+    const legacy = ruled.map((record) => {
+      if (record.pass !== "2.5") return record;
+      const { schema_version: _version, ...rest } = record;
+      return rest;
+    });
+    const moved = await status(legacy, gated, C);
+    expect(moved.changes).toEqual([{ severity: "fail", rule: "head", message: needs }]);
+    expect(moved.next).toBe("next: 2.5\nseat: synthesis\nrole: synthesis\nblocked: authorize requires a schema v1.2 record\n");
+  });
+
+  it("leaves a writing pass in progress to record before the re-read", async () => {
+    const withExecutor = shapeConfig({
+      top: { gate },
+      passes: (passes) => { passes.push({ id: "exec", role: "executor", seat: "executor", seat_kind: "writing" }); },
+    });
+    const moved = await status(ruled, withExecutor, C);
+    expect(moved.changes).toEqual([{ severity: "fail", rule: "head", message: needs }]);
+    expect(moved.next).toBe(
+      "next: exec\nseat: executor\nrole: executor\nblocked: commits pushed after pass 3 and pass exec has no record\noptions: wait, or re-route\n",
+    );
+  });
+});
+
+describe("F9: a merged pull request without a configuration", () => {
+  const world = (mergedAt?: string) => graphGh({
+    head: B, baseSha: A, baseRef: "main", nodes, comments: [], ...(mergedAt ? { mergedAt } : {}),
+  });
+
+  it("says the configuration is read from the merge's first parent, and names --config", async () => {
+    const error = await loadReview(world(C), "BeniCheni/elenchus", 1).catch((caught: Error) => caught.message);
+    expect(error).toContain(`configuration: base main ${B}\nno .elenchus.json on ${B}`);
+    expect(error).toContain(
+      `\nthis pull request is merged, so its configuration is read from its merge commit's first parent, ${B}; status and check read another with --config <file>`,
+    );
+  });
+
+  it("says nothing of a merge for an open pull request", async () => {
+    const error = await loadReview(world(), "BeniCheni/elenchus", 1).catch((caught: Error) => caught.message);
+    expect(error).toContain(`configuration: base main ${A}\nno .elenchus.json on ${A}`);
+    expect(error).not.toContain("merge");
+  });
+});

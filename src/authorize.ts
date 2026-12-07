@@ -55,7 +55,7 @@ export async function authorize(
     }
   }
   const ruling = checkRuling(state);
-  if (ruling) items.push(...ruling.schema, ...ruling.findings);
+  if (ruling) items.push(...ruling.schema, ...ruling.synthesis, ...ruling.findings);
   items.push(...await checkHead(gh, state, true));
   if (items.some(({ severity }) => severity !== "notice")) return { ...config, ok: false, items };
   if (!options.dryRun) {

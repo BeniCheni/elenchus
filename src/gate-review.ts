@@ -17,12 +17,7 @@ type CheckRun = {
 
 export async function checkHead(gh: GhClient, state: ReviewState, forAuthorization = false): Promise<CheckItem[]> {
   const gate = state.config.gate;
-  const allowed = gate?.allowed_changes;
-  const lastPass = state.passes.at(-1);
-  const last = lastPass?.outcome.kind === "recorded" ? lastPass.outcome.record : undefined;
-  const boundary = allowed ? rereadBoundary(state.config, state.passes) : last;
-  const rereadPass = allowed?.reread_pass ?? lastPass?.id;
-  const changed = boundary && !sameSha(state.head, boundary.output_sha);
+  const { last, boundary, changed } = reviewedBoundary(state);
   if (state.pull.merged || (!changed && !forAuthorization)) return [];
 
   const items = gate ? await checkRequiredRuns(gh, state) : [];
@@ -35,7 +30,26 @@ export async function checkHead(gh: GhClient, state: ReviewState, forAuthorizati
       }
     }
   }
-  if (!changed) return items;
+  return [...items, ...await checkHeadChanges(gh, state)];
+}
+
+function reviewedBoundary(state: ReviewState) {
+  const allowed = state.config.gate?.allowed_changes;
+  const lastPass = state.passes.at(-1);
+  const last = lastPass?.outcome.kind === "recorded" ? lastPass.outcome.record : undefined;
+  const boundary = allowed ? rereadBoundary(state.config, state.passes) : last;
+  const changed = boundary !== undefined && !sameSha(state.head, boundary.output_sha);
+  return { allowed, last, boundary, changed, rereadPass: allowed?.reread_pass ?? lastPass?.id };
+}
+
+/**
+ * The head compare alone, with no CI read: each commit after the reviewed boundary is an
+ * allowed shape or needs a re-read. `status` names that re-read from these items.
+ */
+export async function checkHeadChanges(gh: GhClient, state: ReviewState): Promise<CheckItem[]> {
+  const { allowed, boundary, changed, rereadPass } = reviewedBoundary(state);
+  if (state.pull.merged || !boundary || !changed) return [];
+  const items: CheckItem[] = [];
   const reviewed = boundary.output_sha;
   const reread = rereadPass ? `pass ${rereadPass} re-read` : "re-read";
   if (!allowed) {

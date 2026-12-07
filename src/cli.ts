@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { authorize } from "./authorize.js";
 import { parseConfig } from "./config.js";
 import { formatCheck, formatStatus } from "./format.js";
-import { checkHead } from "./gate-review.js";
+import { checkHead, checkHeadChanges } from "./gate-review.js";
 import { buildHandoff } from "./handoff.js";
 import { cliGh, recordingGh } from "./gh.js";
 import { loadReview } from "./load.js";
@@ -176,7 +176,7 @@ async function main(argv: string[]): Promise<void> {
     gateStatus: command === "status",
   });
   if (command === "status") {
-    const view = buildStatus(state);
+    const view = buildStatus(state, await checkHeadChanges(gh, state));
     process.stdout.write(flags.json ? `${JSON.stringify(view, null, 2)}\n` : formatStatus(view));
     return;
   }

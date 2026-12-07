@@ -4,6 +4,8 @@ import type { CheckItem, PassState, ReviewState } from "./types.js";
 export function checkRuling(state: ReviewState): {
   pass: PassState;
   schema: CheckItem[];
+  /** Records of earlier passes posted after the standing synthesis, which it has therefore not read. */
+  synthesis: CheckItem[];
   findings: CheckItem[];
 } | undefined {
   const flow = state.config.finding_flow;
@@ -15,6 +17,17 @@ export function checkRuling(state: ReviewState): {
   const decisions = ruling.kind === "recorded" && postingOrder(ruling.posting, synthesis.posting) > 0 ? ruling : undefined;
   const schema: CheckItem[] = [];
   const findings: CheckItem[] = [];
+  const stale: CheckItem[] = [];
+  const synthesisId = synthesis.record.pass;
+  for (const earlier of state.passes) {
+    if (earlier.id === synthesisId) break;
+    if (earlier.outcome.kind === "recorded" && postingOrder(earlier.outcome.posting, synthesis.posting) > 0) {
+      stale.push({
+        severity: "fail", rule: "ruling", pass: synthesisId, comment: synthesis.commentUrl,
+        message: `pass ${earlier.id} record ${earlier.outcome.commentUrl} was posted after the standing synthesis ${synthesis.commentUrl}; pass ${synthesisId} re-reads`,
+      });
+    }
+  }
   for (const outcome of [synthesis, decisions]) {
     if (outcome && outcome.record.schema_version !== "1.2") {
       schema.push({
@@ -49,5 +62,5 @@ export function checkRuling(state: ReviewState): {
       findings.push({ ...location, message: `contested finding ${id} needs a ruling in pass ${pass.id}` });
     }
   }
-  return { pass, schema, findings };
+  return { pass, schema, synthesis: stale, findings };
 }
