@@ -42,6 +42,8 @@ function world(options: {
   repo?: string;
   changedPath?: string;
   boundary?: string;
+  baseRef?: string;
+  defaultBranch?: string;
   configure?: (config: Config) => void;
 } = {}) {
   const configured = kickoffConfig();
@@ -58,7 +60,8 @@ function world(options: {
   const head = options.head ?? sha;
   const baseSha = options.changedPath ? sha : head;
   const heads = options.intermediateHead ? [baseSha, options.intermediateHead, head] : [baseSha, head];
-  const pull = { number: 1, state: options.state ?? "open", head: { sha: head }, base: { ref: "trunk", sha: baseSha } };
+  const baseRef = options.baseRef ?? "trunk";
+  const pull = { number: 1, state: options.state ?? "open", head: { sha: head }, base: { ref: baseRef, sha: baseSha } };
   const comments = (options.records ?? allPasses.map((pass) => record(pass))).map((entry, i) =>
     comment(i + 1, fenced(entry), `2026-11-14T00:00:${String(i).padStart(2, "0")}Z`),
   );
@@ -67,8 +70,9 @@ function world(options: {
     async get(path, readOptions) {
       calls.push(path);
       const root = `/repos/${options.repo ?? repo}`;
+      if (path === root) return { default_branch: options.defaultBranch ?? "trunk" };
       if (path === `${root}/pulls/1`) return pull;
-      if (path === `${root}/commits/heads%2Ftrunk`) return { sha: baseSha };
+      if (path === `${root}/commits/${encodeURIComponent(`heads/${baseRef}`)}`) return { sha: baseSha };
       if (path === `${root}/issues/1/comments?per_page=100` && readOptions?.paginate) return comments;
       if (path === `${root}/contents/.elenchus.json?ref=${baseSha}`) {
         return { content: Buffer.from(JSON.stringify(configured)).toString("base64") };
@@ -171,7 +175,7 @@ describe("authorize with its real App client", () => {
       expect(requests[0]?.body).toBe("");
       expect(requests[1]?.body).toBe("");
       expect(JSON.parse(requests[2]!.body)).toEqual({
-        state: "success", context: "kickoff/360", description: "Review complete at this commit",
+        state: "success", context: "kickoff/360", description: `Review complete; configuration from trunk at ${sha}`,
         target_url: "https://github.com/owner/repo/pull/1",
       });
     });
@@ -191,7 +195,9 @@ describe("authorize with its real App client", () => {
 
   it.each([302, 307, 308])("refuses a %s from the local App server without following it", async (status) => {
     await withLocalApp(async (origin, requests) => {
-      await expect(makeApp(origin, []).post({ repo, pr: 1, context: "kickoff/360", sha, appId, keychainService: service }))
+      await expect(makeApp(origin, []).post({
+        repo, pr: 1, context: "kickoff/360", sha, appId, keychainService: service, description: "Review complete",
+      }))
         .rejects.toThrow(/could not connect/);
       expect(requests.map(({ path }) => path)).toEqual(["/repos/owner/repo/installation"]);
     }, appId, status);
@@ -1174,5 +1180,74 @@ describe("14: authorize lists each standing record's pass, comment id and poster
     });
     expect(result.ok).toBe(false);
     expect(listed).toEqual([{ baseRef: "trunk", baseSha: sha, records: standing.slice(0, 2) }]);
+  });
+});
+
+describe("13: no pull request chooses the configuration its status rests on by choosing its base", () => {
+  const description = (ref: string) => `Review complete; configuration from ${ref} at ${sha}`;
+  const refusal = (message: string) => ({ ok: false, items: [{ severity: "fail", rule: "base", message }] });
+
+  it("refuses a second pull request with the same head against a base whose configuration is lax", async () => {
+    // The first pull request, against the default branch, is held by that branch's configuration.
+    const held = await authorize(world({ blockRoute: true }).gh, repo, 1, { dryRun: true });
+    expect(held).toMatchObject({ ok: false, baseRef: "trunk", baseSha: sha });
+    // The second has the same head, and its base is a branch whose configuration blocks nothing.
+    await withLocalApp(async (origin, requests) => {
+      const keys: string[] = [];
+      const { gh, calls } = world({ baseRef: "lax" });
+      const result = await authorize(gh, repo, 1, { app: makeApp(origin, keys), keychainService: service });
+      expect(result).toEqual(refusal(
+        "pull request 1's base is lax; authorize serves only the default branch, trunk, unless --base names another",
+      ));
+      expect(calls).toEqual([`/repos/${repo}`, `/repos/${repo}/pulls/1`]);
+      expect(requests).toEqual([]);
+      expect(keys).toEqual([]);
+    });
+  });
+
+  it("serves a base that is not the default branch when the operator names it, and names it in the status", async () => {
+    await withLocalApp(async (origin, requests) => {
+      const { gh, calls } = world({ baseRef: "replay/main" });
+      const result = await authorize(gh, repo, 1, { app: makeApp(origin, []), keychainService: service, base: "replay/main" });
+      expect(result).toEqual({ ok: true, posted: true, head: sha, context: "kickoff/360", baseRef: "replay/main", baseSha: sha, items: [] });
+      expect(calls).not.toContain(`/repos/${repo}`);
+      expect(calls).toContain(`/repos/${repo}/contents/.elenchus.json?ref=${sha}`);
+      expect(JSON.parse(requests[2]!.body)).toEqual({
+        state: "success", context: "kickoff/360", description: description("replay/main"),
+        target_url: "https://github.com/owner/repo/pull/1",
+      });
+    });
+  });
+
+  it("refuses a pull request whose base is not the one the operator named, the default branch included", async () => {
+    const { gh, calls } = world();
+    expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual(refusal(
+      "pull request 1's base is trunk, not replay/main, the base --base names",
+    ));
+    expect(calls).toEqual([`/repos/${repo}/pulls/1`]);
+  });
+
+  it("refuses when GitHub names no default branch", async () => {
+    const { gh } = world({ defaultBranch: "" });
+    await expect(authorize(gh, repo, 1, { dryRun: true })).rejects.toThrow("GitHub returned no default branch for owner/repo");
+  });
+
+  it("refuses a base ref the status description cannot name in full, before the key is read", async () => {
+    const [fits, long] = [`b/${"r".repeat(58)}`, `b/${"r".repeat(59)}`];
+    expect(description(fits)).toHaveLength(140);
+    await withLocalApp(async (origin, requests) => {
+      const keys: string[] = [];
+      const served = await authorize(world({ baseRef: fits, defaultBranch: fits }).gh, repo, 1, { app: makeApp(origin, keys), keychainService: service });
+      expect(served).toMatchObject({ ok: true, posted: true, baseRef: fits });
+      expect(JSON.parse(requests[2]!.body)).toMatchObject({ description: description(fits) });
+      expect(keys).toEqual([service]);
+      const refused = await authorize(world({ baseRef: long, defaultBranch: long }).gh, repo, 1, { app: makeApp(origin, keys), keychainService: service });
+      expect(refused).toMatchObject({ ok: false, baseRef: long, baseSha: sha, items: [{
+        severity: "fail", rule: "base",
+        message: `the status description would be 141 characters, over GitHub's 140: base ref ${long} is too long to name with its commit`,
+      }] });
+      expect(requests).toHaveLength(3);
+      expect(keys).toEqual([service]);
+    });
   });
 });

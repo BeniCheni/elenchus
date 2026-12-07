@@ -17,7 +17,7 @@ function usage(): never {
   console.error("usage: elenchus status <owner/repo#n | pull-url> [--json] [--repo owner/repo] [--config file]");
   console.error("       elenchus check  <owner/repo#n | pull-url> [--repo owner/repo] [--config file]");
   console.error("       elenchus prep <owner/repo#n | n> <pass> --seat-keychain-service name [--runtime <vendor> --model <id> --effort <word> --confirmed-by <name>] [--root <dir>] [--repo owner/repo] [--config file]");
-  console.error("       elenchus authorize <owner/repo#n | pull-url> [--dry-run] [--repo owner/repo] [--app-keychain-service name]");
+  console.error("       elenchus authorize <owner/repo#n | pull-url> [--dry-run] [--base ref] [--repo owner/repo] [--app-keychain-service name]");
   console.error("       elenchus handoff <owner/repo#n | n> [--repo owner/repo] [--config file] [--subject text]");
   process.exit(2);
 }
@@ -39,6 +39,7 @@ type Flags = {
   dryRun: boolean;
   appKeychainService?: string;
   seatKeychainService?: string;
+  base?: string;
   config?: Config;
   repoFlag?: string;
   runtime?: string;
@@ -55,6 +56,7 @@ function readFlags(argv: string[], command: string): Flags {
   let dryRun = false;
   let appKeychainService: string | undefined;
   let seatKeychainService: string | undefined;
+  let base: string | undefined;
   let configPath: string | undefined;
   let repoFlag: string | undefined;
   let runtime: string | undefined;
@@ -83,6 +85,9 @@ function readFlags(argv: string[], command: string): Flags {
     } else if (arg === "--app-keychain-service") {
       if (command !== "authorize") usage();
       appKeychainService = take("--app-keychain-service");
+    } else if (arg === "--base") {
+      if (command !== "authorize") usage();
+      base = take("--base");
     } else if (arg === "--seat-keychain-service") {
       if (command !== "prep") usage();
       seatKeychainService = take("--seat-keychain-service");
@@ -113,6 +118,7 @@ function readFlags(argv: string[], command: string): Flags {
     dryRun,
     ...(appKeychainService ? { appKeychainService } : {}),
     ...(seatKeychainService ? { seatKeychainService } : {}),
+    ...(base ? { base } : {}),
     ...(config ? { config } : {}),
     ...(repoFlag ? { repoFlag } : {}),
     ...(runtime ? { runtime } : {}),
@@ -155,6 +161,7 @@ async function main(argv: string[]): Promise<void> {
   if (command === "authorize") {
     const result = await authorize(gh, target.repo, target.pr, {
       dryRun: flags.dryRun,
+      ...(flags.base ? { base: flags.base } : {}),
       keychainService: flags.appKeychainService,
       onReview({ baseRef, baseSha, records }) {
         process.stdout.write(`configuration: base ${baseRef} ${baseSha}\n`);

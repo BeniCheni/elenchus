@@ -129,7 +129,7 @@ it("decodes the key on the real Keychain reader path before signing", async () =
   try {
     await new AppStatusClient().post({
       repo: "owner/repo", pr: 9, context: "review/ready", sha,
-      appId: 10, keychainService: "synthetic-key-service",
+      appId: 10, keychainService: "synthetic-key-service", description: "review complete",
     });
     expect(spawn).toHaveBeenCalledWith(
       "/usr/bin/security", ["find-generic-password", "-s", "synthetic-key-service", "-w"],
@@ -156,7 +156,7 @@ it("clears a partial stdout buffer when the mocked Keychain process reports an e
   try {
     await expect(new AppStatusClient().post({
       repo: "owner/repo", pr: 9, context: "review/ready", sha,
-      appId: 10, keychainService: "synthetic-key-service",
+      appId: 10, keychainService: "synthetic-key-service", description: "review complete",
     })).rejects.toThrow(/could not open/);
     expect(fetchStub).not.toHaveBeenCalled();
     expect(partial.every((byte) => byte === 0)).toBe(true);

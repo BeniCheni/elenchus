@@ -22,15 +22,28 @@ import type {
   Unreadable,
 } from "./types.js";
 
+/** Thrown before any configuration is read, when the pull request's base is not the one the caller serves. */
+export class UnservedBaseError extends Error {
+  constructor(readonly ref: string) {
+    super(`pull request base ${ref} is not served`);
+  }
+}
+
 export async function loadReview(
   gh: GhClient,
   repo: string,
   pr: number,
   configOverride?: Config,
-  options: { ranges?: boolean; gateStatus?: boolean } = {},
+  options: {
+    ranges?: boolean;
+    gateStatus?: boolean;
+    /** The one base ref this read serves: a pull request against another stops before its configuration is read. */
+    servedBase?: string;
+  } = {},
 ): Promise<ReviewState> {
   const pull = (await gh.get(`/repos/${repo}/pulls/${pr}`)) as GhPull;
   if (pull.number !== pr) throw new Error(`GitHub returned pull request ${pull.number} for ${pr}`);
+  if (options.servedBase !== undefined && pull.base.ref !== options.servedBase) throw new UnservedBaseError(pull.base.ref);
   const [{ sha: baseSha, fromMerge }, comments] = await Promise.all([
     reviewBase(gh, repo, pull),
     gh.get(`/repos/${repo}/issues/${pr}/comments?per_page=100`, { paginate: true }) as Promise<GhComment[]>,

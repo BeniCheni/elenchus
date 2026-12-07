@@ -107,6 +107,7 @@ function checkedComments(comments: unknown[]) {
 function authorizeCli(options: {
   red?: boolean; incomplete?: boolean; omitCoverage?: boolean; correction?: boolean; changed?: boolean;
   omitRuling?: boolean; omitCarries?: boolean; command?: "status" | "check" | "authorize";
+  defaultBranch?: string; flags?: string[];
 } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "elenchus-cli-authorize-"));
   const fixtures = path.join(dir, "fixtures");
@@ -126,6 +127,7 @@ function authorizeCli(options: {
   if (options.omitCarries) Reflect.deleteProperty(baseConfig.finding_flow, "carries");
   baseConfig.gate!.allowed_changes!.reread_pass = "0";
   baseConfig.gate!.app_id = 459;
+  write("/repos/BeniCheni/elenchus", { default_branch: options.defaultBranch ?? "trunk" });
   write("/repos/BeniCheni/elenchus/pulls/1", { number: 1, state: "open", head: { sha: head }, base: { sha, ref: "trunk" } });
   write("/repos/BeniCheni/elenchus/commits/heads%2Ftrunk", { sha });
   write(`/repos/BeniCheni/elenchus/contents/.elenchus.json?ref=${sha}`, {
@@ -159,7 +161,7 @@ function authorizeCli(options: {
   }
   const bin = fakeGh(dir);
   const command = options.command ?? "authorize";
-  return run([command, "BeniCheni/elenchus#1", ...(command === "authorize" ? ["--dry-run"] : [])], {
+  return run([command, "BeniCheni/elenchus#1", ...(command === "authorize" ? ["--dry-run"] : []), ...(options.flags ?? [])], {
     PATH: `${bin}:${process.env.PATH ?? ""}`, FIXTURE_DIR: fixtures,
   });
 }
@@ -186,6 +188,27 @@ it("runs authorize dry-run through dist/cli.js in the repository", () => {
     expect(rejected.status, rejected.stderr).toBe(1);
     expect(rejected.stdout.startsWith(base)).toBe(true);
     expect(rejected.stdout).toMatch(expected);
+  }
+});
+
+it("authorize serves a base that is not the default branch only with --base (13)", () => {
+  const refused = authorizeCli({ defaultBranch: "main" });
+  expect(refused.status, refused.stderr).toBe(1);
+  expect(refused.stdout).toBe(
+    "FAIL base pull request 1's base is trunk; authorize serves only the default branch, main, unless --base names another\n",
+  );
+  const served = authorizeCli({ defaultBranch: "main", flags: ["--base", "trunk"] });
+  expect(served.status, served.stderr).toBe(0);
+  expect(served.stdout).toContain(`configuration: base trunk ${"1".repeat(40)}\n`);
+  expect(served.stdout).toContain(`would post kickoff/360 success on ${"1".repeat(40)}\n`);
+  const other = authorizeCli({ flags: ["--base", "main"] });
+  expect(other.status, other.stderr).toBe(1);
+  expect(other.stdout).toBe("FAIL base pull request 1's base is trunk, not main, the base --base names\n");
+  for (const command of ["status", "check"] as const) {
+    const usage = authorizeCli({ command, flags: ["--base", "trunk"] });
+    expect(usage.status).toBe(2);
+    expect(usage.stderr).toContain("usage: elenchus status");
+    expect(usage.stdout).toBe("");
   }
 });
 
