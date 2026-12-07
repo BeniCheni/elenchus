@@ -130,22 +130,56 @@ function abbreviationBefore(before: string): boolean {
   return ABBREVIATIONS.has(word[1].toLowerCase());
 }
 
-// Keep Git's output terminator in the comparison. Command substitution drops trailing LFs.
-const checkOrigin = "node -e " + shellQuote([
-  'const git = (...args) => require("node:child_process").execFileSync("git", ["remote", "get-url", ...args, "origin"]);',
-  'const fetch = git(), push = git("--push", "--all");',
-  'const url = new TextDecoder("utf-8", { fatal: true }).decode(fetch.subarray(0, -1));',
-  `if (!fetch.equals(push) || fetch.length < 2 || fetch.at(-1) !== 10 || ${controls}.test(url)) process.exit(1);`,
-].join(" "));
+/** A value as an error can show it: each control as its escape. */
+function visible(text: string): string {
+  return text.replace(controls, (run) => [...run].map((char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+}
 
-async function requireAbsentTag(gh: GhClient, repo: string, tag: string): Promise<void> {
+/** What would be folded elsewhere is refused here: the tag, the version and the base name refs. */
+function refuseControl(label: string, value: string): void {
+  if (oneLine(value) !== value) throw new Error(`${label} ${visible(value)} contains a control character`);
+}
+
+/**
+ * The refs that keep `refs/tags/<tag>` from being created: the tag, any ref below it, and any
+ * ref a leading part of its name already is. One prefix of GitHub's matching-refs holds them all.
+ */
+function tagConflicts(tag: string): { prefix: string; exact: string[]; below: string } {
+  const parts = tag.split("/");
+  const ref = `refs/tags/${tag}`;
+  return {
+    prefix: parts[0] ?? "",
+    exact: [ref, ...parts.slice(1).map((_, index) => `refs/tags/${parts.slice(0, index + 1).join("/")}`)],
+    below: `${ref}/`,
+  };
+}
+
+function matchingRefs(repo: string, tag: string): string {
+  return `repos/${repo}/git/matching-refs/tags/${encodeURIComponent(tagConflicts(tag).prefix)}?per_page=100`;
+}
+
+/** The print-time read. The block repeats it immediately before the merge, through the same endpoint. */
+async function requireCreatableTag(gh: GhClient, repo: string, tag: string): Promise<void> {
+  const { exact, below } = tagConflicts(tag);
+  let refs: { ref?: unknown }[];
   try {
-    await gh.get(`/repos/${repo}/git/ref/tags/${tag.split("/").map(encodeURIComponent).join("/")}`);
+    refs = await gh.get(`/${matchingRefs(repo, tag)}`, { paginate: true }) as { ref?: unknown }[];
+    if (!Array.isArray(refs) || refs.some((entry) => typeof entry?.ref !== "string")) throw new Error("GitHub returned no list of refs");
   } catch (error) {
-    if (error instanceof Error && error.message === "gh: Not Found (HTTP 404)") return;
-    throw new Error(`handoff cannot establish whether tag ${tag} exists`, { cause: error });
+    throw new Error(`handoff cannot establish whether tag ${tag} can be created`, { cause: error });
   }
-  throw new Error(`tag ${tag} already exists`);
+  for (const { ref } of refs as { ref: string }[]) {
+    if (ref === exact[0]) throw new Error(`tag ${tag} already exists`);
+    if (ref.startsWith(below)) throw new Error(`tag ${tag} cannot be created: ${ref} exists below it`);
+    if (exact.includes(ref)) throw new Error(`tag ${tag} cannot be created: ${ref} exists above it`);
+  }
+}
+
+/** The same question as a jq program for `gh api --jq`: it prints each ref that is in the way. */
+function conflictFilter(tag: string): string {
+  const { exact, below } = tagConflicts(tag);
+  const tests = [...exact.map((ref) => `. == ${JSON.stringify(ref)}`), `startswith(${JSON.stringify(below)})`];
+  return `.[].ref | select(${tests.join(" or ")})`;
 }
 
 async function renderBlock(
@@ -156,29 +190,38 @@ async function renderBlock(
   subject: string,
   body: string,
 ): Promise<string> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error(`repository ${visible(repo)} cannot be named in the block`);
+  refuseControl("version", version);
   const values = { version, subject, repo, head };
-  const tag = oneLine(fillRaw(handoff.tag, values));
+  const tag = fillRaw(handoff.tag, values);
+  refuseControl("tag", tag);
+  if (tag.startsWith("-")) throw new Error(`tag ${tag} begins with a dash`);
+  refuseControl("base", baseRef);
   const tagMessage = oneLine(fillRaw(handoff.tag_message, values));
   const mergeMessage = oneLine(fillRaw(handoff.merge_message, values));
-  await requireAbsentTag(gh, repo, tag);
+  await requireCreatableTag(gh, repo, tag);
   const merge = fillCommand(handoff.merge_command, {
-    version: oneLine(version), subject: oneLine(subject), repo: oneLine(repo), head: oneLine(head),
+    version, subject: oneLine(subject), repo, head: oneLine(head),
     pr: String(pr), merge_message: mergeMessage, merge_body: body, tag,
   });
-  const tagRef = shellQuote(`refs/tags/${tag}`);
-  baseRef = oneLine(baseRef);
+  const tagRef = `refs/tags/${tag}`;
+  const tracking = `refs/remotes/origin/${baseRef}`;
+  // The tag is read and written through gh, against the repository the block merges, so no git
+  // remote of the checkout is in its path. The checkout only fetches once the tag is in place.
   const lines = [
-    `! git rev-parse -q --verify ${tagRef}`,
-    checkOrigin,
-    `{ git ls-remote --exit-code origin ${tagRef} >/dev/null; test $? -eq 2; }`,
+    `git check-ref-format ${shellQuote(tagRef)}`,
+    `tag_refs=$(gh api --paginate ${shellQuote(matchingRefs(repo, tag))} --jq ${shellQuote(conflictFilter(tag))})`,
+    'test -z "$tag_refs"',
     merge,
-    `merge_commit=$(gh pr view ${shellQuote(String(pr))} --repo ${shellQuote(oneLine(repo))} --json mergeCommit --jq '.mergeCommit.oid // empty')`,
+    `merge_commit=$(gh pr view ${shellQuote(String(pr))} --repo ${shellQuote(repo)} --json mergeCommit --jq '.mergeCommit.oid // empty')`,
     'test -n "$merge_commit"',
-    `git fetch origin ${shellQuote(`refs/heads/${baseRef}:refs/remotes/origin/${baseRef}`)}`,
-    `git tag -a ${shellQuote(tag)} "$merge_commit" -m ${shellQuote(tagMessage)}`,
-    `git push origin ${tagRef}`,
+    `tag_object=$(gh api --method POST ${shellQuote(`repos/${repo}/git/tags`)} -f ${shellQuote(`tag=${tag}`)} -f ${shellQuote(`message=${tagMessage}`)} -f "object=$merge_commit" -f type=commit --jq .sha)`,
+    'test -n "$tag_object"',
+    `gh api --method POST ${shellQuote(`repos/${repo}/git/refs`)} -f ${shellQuote(`ref=${tagRef}`)} -f "sha=$tag_object" --silent`,
+    `git fetch origin ${shellQuote(`+refs/heads/${baseRef}:${tracking}`)} ${shellQuote(`${tagRef}:${tagRef}`)}`,
+    `git merge-base --is-ancestor "$merge_commit" ${shellQuote(tracking)}`,
     `git switch -- ${shellQuote(baseRef)}`,
-    `git merge --ff-only ${shellQuote(`refs/remotes/origin/${baseRef}`)}`,
+    `git merge --ff-only ${shellQuote(tracking)}`,
     ...handoff.green,
   ];
   return `${lines.join(" &&\n")}\n`;

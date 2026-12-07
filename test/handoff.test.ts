@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -49,7 +49,14 @@ function seat(pass: string): SeatRecord {
   };
 }
 
-function gh(options: { headVersion: string; baseVersion: string; changelog?: string; passes?: string[]; fail?: boolean; records?: SeatRecord[]; nodes?: Record<string, Node> }): GhClient {
+type TagRead = { path: string; paginate: boolean };
+
+function gh(options: {
+  headVersion: string; baseVersion: string; changelog?: string; passes?: string[]; fail?: boolean; records?: SeatRecord[];
+  nodes?: Record<string, Node>; baseRef?: string;
+  /** What the repository answers when handoff reads the refs around the tag: refs, or an error to throw. */
+  tagRefs?: string[] | Error; tagReads?: TagRead[];
+}): GhClient {
   const passes = options.passes ?? ["0", "1", "1.5", "2", "2.5", "3", "exec"];
   const records = options.records ?? passes.map((pass) => seat(pass));
   const comments: GhComment[] = records.map((record, index) =>
@@ -64,11 +71,17 @@ function gh(options: { headVersion: string; baseVersion: string; changelog?: str
       `2026-11-14T00:00:${String(index).padStart(2, "0")}Z`,
     ),
   );
-  const inner = graphGh({ head: HEAD, baseSha: BASE, comments, nodes: options.nodes ?? nodes });
+  const inner = graphGh({
+    head: HEAD, baseSha: BASE, comments, nodes: options.nodes ?? nodes, ...(options.baseRef ? { baseRef: options.baseRef } : {}),
+  });
   const encoded = (text: string) => Buffer.from(text).toString("base64");
   return {
     async get(apiPath, getOptions) {
-      if (apiPath.startsWith("/repos/BeniCheni/elenchus/git/ref/tags/")) throw new Error("gh: Not Found (HTTP 404)");
+      if (apiPath.startsWith("/repos/BeniCheni/elenchus/git/matching-refs/tags/")) {
+        options.tagReads?.push({ path: apiPath, paginate: getOptions?.paginate === true });
+        if (options.tagRefs instanceof Error) throw options.tagRefs;
+        return (options.tagRefs ?? []).map((ref) => ({ ref }));
+      }
       if (apiPath.includes("/contents/package.json")) {
         const version = apiPath.includes(`ref=${HEAD}`) ? options.headVersion : options.baseVersion;
         return { content: encoded(JSON.stringify({ version })), encoding: "base64" };
@@ -89,25 +102,74 @@ describe("handoff", () => {
     const block = await buildHandoff(gh({ headVersion: "0.5.5", baseVersion: "0.5.4" }), "BeniCheni/elenchus", 1, kickoffConfig());
     const mergeSubject = `v0.5.5 — ${subject}`;
     expect(block).toContain(`gh pr merge '1' --repo 'BeniCheni/elenchus' --squash --match-head-commit '${HEAD}' --subject '${mergeSubject}' --body 'Pass 0`);
-    expect(block).toContain(`git tag -a 'v0.5.5' "$merge_commit" -m '${mergeSubject}'`);
-    expect(block).toContain("git push origin 'refs/tags/v0.5.5'");
+    expect(block.split(" &&\n").slice(0, 3)).toEqual([
+      "git check-ref-format 'refs/tags/v0.5.5'",
+      `tag_refs=$(gh api --paginate 'repos/BeniCheni/elenchus/git/matching-refs/tags/v0.5.5?per_page=100' --jq '.[].ref | select(. == "refs/tags/v0.5.5" or startswith("refs/tags/v0.5.5/"))')`,
+      'test -z "$tag_refs"',
+    ]);
+    expect(block).toContain([
+      `tag_object=$(gh api --method POST 'repos/BeniCheni/elenchus/git/tags' -f 'tag=v0.5.5' -f 'message=${mergeSubject}' -f "object=$merge_commit" -f type=commit --jq .sha)`,
+      'test -n "$tag_object"',
+      `gh api --method POST 'repos/BeniCheni/elenchus/git/refs' -f 'ref=refs/tags/v0.5.5' -f "sha=$tag_object" --silent`,
+      "git fetch origin '+refs/heads/replay/main:refs/remotes/origin/replay/main' 'refs/tags/v0.5.5:refs/tags/v0.5.5'",
+      `git merge-base --is-ancestor "$merge_commit" 'refs/remotes/origin/replay/main'`,
+      "git switch -- 'replay/main'",
+    ].join(" &&\n"));
+    // No git remote is in the tag's path: the block neither tags locally nor pushes.
+    expect(block).not.toMatch(/git (tag|push|ls-remote|remote|rev-parse)\b/);
     expect(block).toMatch(/npm run typecheck &&\nnpm test &&\nnpm run build\n$/);
   });
 
   it.each([
-    ["existing tag", null, "tag v2 already exists"],
-    ["unreadable tag", "gh: Forbidden (HTTP 403)", "cannot establish whether tag v2 exists"],
-    ["mixed diagnostic", "connection failed after (HTTP 404)", "cannot establish whether tag v2 exists"],
-  ] as const)("refuses an %s at print time", async (_scenario, failure, message) => {
-    const inner = gh({ headVersion: "2", baseVersion: "1" });
-    const client: GhClient = { async get(apiPath, options) {
-      if (apiPath === "/repos/BeniCheni/elenchus/git/ref/tags/v2") {
-        if (failure) throw new Error(failure);
-        return { ref: "refs/tags/v2" };
-      }
-      return inner.get(apiPath, options);
-    } };
+    ["the tag", ["refs/tags/v2"], "tag v2 already exists"],
+    ["a ref below the tag", ["refs/tags/v20", "refs/tags/v2/rc"], "tag v2 cannot be created: refs/tags/v2/rc exists below it"],
+    ["an unreadable repository", new Error("gh: Forbidden (HTTP 403)"), "handoff cannot establish whether tag v2 can be created"],
+    ["a repository GitHub does not find", new Error("gh: Not Found (HTTP 404)"), "handoff cannot establish whether tag v2 can be created"],
+  ] as const)("refuses %s at print time", async (_scenario, tagRefs, message) => {
+    const client = gh({ headVersion: "2", baseVersion: "1", tagRefs: tagRefs instanceof Error ? tagRefs : [...tagRefs] });
     await expect(buildHandoff(client, "BeniCheni/elenchus", 1, kickoffConfig(), "Release")).rejects.toThrow(message);
+  });
+
+  it("reads the refs around the tag in one paginated GET, and prints past a longer name with the same start", async () => {
+    const tagReads: TagRead[] = [];
+    const client = gh({ headVersion: "2", baseVersion: "1", tagRefs: ["refs/tags/v20", "refs/tags/v2.1"], tagReads });
+    const block = await buildHandoff(client, "BeniCheni/elenchus", 1, kickoffConfig(), "Release");
+    expect(tagReads).toEqual([{ path: "/repos/BeniCheni/elenchus/git/matching-refs/tags/v2?per_page=100", paginate: true }]);
+    expect(block).toContain("-f 'ref=refs/tags/v2' ");
+  });
+
+  it("refuses a ref above a tag with a slash, at print time and in the block's read", async () => {
+    const config = kickoffConfig();
+    config.handoff!.tag = "rel/1/v{version}";
+    const tagReads: TagRead[] = [];
+    const block = await buildHandoff(gh({ headVersion: "2", baseVersion: "1", tagRefs: ["refs/tags/release"], tagReads }),
+      "BeniCheni/elenchus", 1, config, "Release");
+    expect(tagReads.map(({ path }) => path)).toEqual(["/repos/BeniCheni/elenchus/git/matching-refs/tags/rel?per_page=100"]);
+    expect(block).toContain(`'repos/BeniCheni/elenchus/git/matching-refs/tags/rel?per_page=100' --jq '.[].ref | select(. == "refs/tags/rel/1/v2" or . == "refs/tags/rel" or . == "refs/tags/rel/1" or startswith("refs/tags/rel/1/v2/"))'`);
+    await expect(buildHandoff(gh({ headVersion: "2", baseVersion: "1", tagRefs: ["refs/tags/rel/1"] }), "BeniCheni/elenchus", 1, config, "Release"))
+      .rejects.toThrow("tag rel/1/v2 cannot be created: refs/tags/rel/1 exists above it");
+  });
+
+  it.each([
+    ["a line separator in the version", { headVersion: "0.5.5\u2029rc" }, {}, "version 0.5.5\\u2029rc contains a control character"],
+    ["a C1 control in the version", { headVersion: "2\u0085x" }, {}, "version 2\\u0085x contains a control character"],
+    ["a control the subject brings into the tag", {}, { tag: "v{version}-{subject}" }, "tag v2-Re\\u001blease contains a control character"],
+    ["a line separator in the base", { baseRef: "replay/main\u2028x" }, {}, "base replay/main\\u2028x contains a control character"],
+    ["a tag that begins with a dash", {}, { tag: "-v{version}" }, "tag -v2 begins with a dash"],
+  ] as const)("refuses %s rather than folding it (25-1)", async (_scenario, world, handoff, message) => {
+    const config = kickoffConfig();
+    Object.assign(config.handoff!, handoff);
+    const tagReads: TagRead[] = [];
+    const client = gh({ headVersion: "2", baseVersion: "1", tagReads, ...world });
+    await expect(buildHandoff(client, "BeniCheni/elenchus", 1, config, "Re\x1blease")).rejects.toThrow(message);
+    expect(tagReads).toEqual([]);
+  });
+
+  it("refuses a repository name the block's API paths cannot carry", async () => {
+    const inner = gh({ headVersion: "2", baseVersion: "1" });
+    const client: GhClient = { get: (apiPath, options) => inner.get(apiPath.replace("/repos/Beni Cheni/", "/repos/BeniCheni/"), options) };
+    await expect(buildHandoff(client, "Beni Cheni/elenchus", 1, kickoffConfig(), "Release"))
+      .rejects.toThrow("repository Beni Cheni/elenchus cannot be named in the block");
   });
 
   it.each(["section_heading", "merge_command", "merge_message", "tag_message", "tag", "green"] as const)(
@@ -121,21 +183,20 @@ describe("handoff", () => {
     },
   );
 
-  it("folds record, changelog and version controls wherever they enter the block", async () => {
+  it("folds record and changelog controls wherever they enter the block", async () => {
     const config = kickoffConfig();
     config.passes = [{ id: "0", role: "brief", seat: "operator" }];
     config.handoff!.merge_command += " {subject} {version} {tag}";
     const record = { ...seat("0"), model: { requested: "haiku", observed: null, source: "log\x1b\0end" } };
-    const version = "2\u0085\u2029x";
+    const version = "2";
     const client = gh({ headVersion: version, baseVersion: "1", records: [record],
       changelog: "## [" + version + "]\n\nRelease\x1b[1A\x1b[2K\x07now.\n" });
     const block = await buildHandoff(client, "BeniCheni/elenchus", 1, config);
     expect(block).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]/);
     expect(block).toContain("source: log end)");
-    expect(block).toContain("--subject 'v2 x — Release [1A [2K now.'");
-    expect(block).toContain("-m 'v2 x — Release [1A [2K now.'");
-    expect(block).toContain("'Release [1A [2K now.' '2 x' 'v2 x'");
-    expect(block).toContain("refs/tags/v2 x");
+    expect(block).toContain("--subject 'v2 — Release [1A [2K now.'");
+    expect(block).toContain("-f 'message=v2 — Release [1A [2K now.'");
+    expect(block).toContain("'Release [1A [2K now.' '2' 'v2'");
   });
 
   it("refuses a head whose version did not change", async () => {
@@ -210,7 +271,7 @@ describe("handoff", () => {
       "Chosen subject",
     );
     expect(block).toContain("--subject 'v0.5.5 — Chosen subject'");
-    expect(block).toContain("-m 'v0.5.5 — Chosen subject'");
+    expect(block).toContain("-f 'message=v0.5.5 — Chosen subject'");
   });
 
   it("refuses a head that is not the last recorded output", async () => {
@@ -257,8 +318,9 @@ const releaseBody = [
   "Co-authored-by: Claude <noreply@anthropic.com>",
 ].join("\n");
 
-function releaseReview() {
+function releaseReview(change: { version?: string; tag?: string } = {}) {
   const config = kickoffConfig();
+  if (change.tag) config.handoff!.tag = change.tag;
   config.passes = [
     { id: "brief", role: "cold\r\nread", seat: "reviewer" },
     { id: "ship", role: "ruling", seat: "owner" },
@@ -289,15 +351,82 @@ function releaseReview() {
     effort: { requested: "medium", observed: "medium", source: "test" },
   };
   const client = gh({
-    headVersion: "0.5.5", baseVersion: "0.5.4", records: [original, { ...original, verdict: "corrected" }, reread, ship],
+    headVersion: change.version ?? "0.5.5", baseVersion: "0.5.4", records: [original, { ...original, verdict: "corrected" }, reread, ship],
     nodes: {
       [BASE]: { parents: [], author: "Codex <noreply@openai.com>" },
       [early]: { parents: [BASE], author: alias },
       [HEAD]: { parents: [early], author: "Owner <owner@example.com>" },
     },
   });
-  return buildHandoff(client, "BeniCheni/elenchus", 1, config);
+  return buildHandoff(client, "BeniCheni/elenchus", 1, config, change.version ? "Release" : undefined);
 }
+
+/** sh, bash and zsh, each where it is installed; zsh starts without its startup files. */
+const shells = (["sh", "bash", "zsh"] as const).map((name) => {
+  const found = spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" });
+  return { name, path: found.status === 0 ? found.stdout.trim() : null, flags: name === "zsh" ? ["-f"] : [] };
+});
+
+// The repository as gh sees it: `pr merge` squashes onto the base, `api` reads and writes its refs.
+const ghStub = String.raw`#!/usr/bin/env node
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const env = process.env;
+const args = process.argv.slice(2);
+const file = (name) => path.join(env.LOG, name);
+const origin = (gitArgs, input) => execFileSync(env.REAL_GIT, ["--git-dir=" + env.ORIGIN, ...gitArgs], {
+  encoding: "utf8", input, stdio: ["pipe", "pipe", "pipe"],
+}).trim();
+const refuse = (message, code = 1) => {
+  process.stderr.write(message + "\n");
+  process.exit(code);
+};
+const shaped = (shape) => args.length === shape.length && shape.every((value, i) => value === null || value === args[i]);
+const repo = "repos/BeniCheni/elenchus";
+if (args[0] === "pr" && args[1] === "merge") {
+  fs.appendFileSync(file("merge-calls"), "called\n");
+  if (env.FAIL_MERGE !== "0") process.exit(1);
+  const body = args.indexOf("--body");
+  if (body >= 0) fs.writeFileSync(file("body"), args[body + 1]);
+  if (env.QUEUED !== "0") process.exit(0);
+  const tree = origin(["rev-parse", "feature^{tree}"]);
+  const squash = origin(["commit-tree", tree, "-p", env.BASE, "-m", "squash"]);
+  const sync = origin(["commit-tree", tree, "-p", squash, "-m", "sync"]);
+  origin(["update-ref", "refs/heads/replay/main", sync]);
+  fs.writeFileSync(file("squash"), squash);
+} else if (args[0] === "pr" && args[1] === "view") {
+  if (!shaped(["pr", "view", "1", "--repo", "BeniCheni/elenchus", "--json", "mergeCommit", "--jq", ".mergeCommit.oid // empty"])) process.exit(2);
+  if (env.QUEUED === "0") process.stdout.write(fs.readFileSync(file("squash"), "utf8"));
+} else if (args[0] === "api") {
+  fs.appendFileSync(file("gh-api"), JSON.stringify(args.slice(1)) + "\n");
+  const read = shaped(["api", "--paginate", null, "--jq", null]) &&
+    args[2].match(/^repos\/BeniCheni\/elenchus\/git\/matching-refs\/tags\/([^/?]+)\?per_page=100$/);
+  if (read) {
+    if (env.FAIL_READ !== "0") refuse("gh: Forbidden (HTTP 403)");
+    const start = "refs/tags/" + decodeURIComponent(read[1]);
+    const refs = origin(["for-each-ref", "--format=%(refname)", "refs/tags"]).split("\n").filter((ref) => ref.startsWith(start));
+    process.stdout.write(execFileSync(env.REAL_JQ, ["-r", args[4]], { encoding: "utf8", input: JSON.stringify(refs.map((ref) => ({ ref }))) }));
+  } else if (shaped(["api", "--method", "POST", repo + "/git/tags", "-f", null, "-f", null, "-f", null, "-f", "type=commit", "--jq", ".sha"]) &&
+      args[5].startsWith("tag=") && args[7].startsWith("message=") && args[9].startsWith("object=")) {
+    const object = args[9].slice("object=".length);
+    let type = "";
+    try { type = origin(["cat-file", "-t", object]); } catch { /* not in the repository */ }
+    if (type !== "commit") refuse("gh: Validation Failed (HTTP 422)");
+    process.stdout.write(origin(["mktag"], [
+      "object " + object, "type commit", "tag " + args[5].slice("tag=".length),
+      "tagger Operator <operator@example.com> 0 +0000", "", args[7].slice("message=".length), "",
+    ].join("\n")) + "\n");
+  } else if (shaped(["api", "--method", "POST", repo + "/git/refs", "-f", null, "-f", null, "--silent"]) &&
+      args[5].startsWith("ref=refs/tags/") && args[7].startsWith("sha=")) {
+    try {
+      origin(["update-ref", args[5].slice("ref=".length), args[7].slice("sha=".length), "0".repeat(40)]);
+    } catch {
+      refuse("gh: Reference already exists (HTTP 422)");
+    }
+  } else process.exit(2);
+} else process.exit(2);
+`;
 
 function blockCheckout() {
   const dir = mkdtempSync(path.join(tmpdir(), "elenchus-block-"));
@@ -323,71 +452,169 @@ function blockCheckout() {
   mkdirSync(bin);
   const stub = (name: string, script: string) => {
     const file = path.join(bin, name);
-    writeFileSync(file, "#!/bin/sh\nset -eu\n" + script);
+    writeFileSync(file, script);
     chmodSync(file, 0o755);
   };
-  stub("gh", `
-case "$1 $2" in
-  "pr merge")
-  echo called >> "$LOG/merge-calls"
-  [ "$FAIL_MERGE" = 0 ] || exit 1
-  shift 2
-  while [ "$#" -gt 0 ]; do
-    if [ "$1" = --body ]; then printf '%s' "$2" > "$LOG/body"; break; fi
-    shift
-  done
-  [ "$QUEUED" = 0 ] || exit 0
-  tree=$(git --git-dir="$ORIGIN" rev-parse 'feature^{tree}')
-  squash=$(git --git-dir="$ORIGIN" commit-tree "$tree" -p "$BASE" -m squash)
-  sync=$(git --git-dir="$ORIGIN" commit-tree "$tree" -p "$squash" -m sync)
-  git --git-dir="$ORIGIN" update-ref refs/heads/replay/main "$sync"
-  printf '%s' "$squash" > "$LOG/squash" ;;
-  "pr view")
-  [ "$#" = 9 ] && [ "$3" = 1 ] && [ "$4" = --repo ] && [ "$5" = BeniCheni/elenchus ] &&
-    [ "$6" = --json ] && [ "$7" = mergeCommit ] && [ "$8" = --jq ] && [ "$9" = '.mergeCommit.oid // empty' ] || exit 2
-  if [ "$QUEUED" = 0 ]; then cat "$LOG/squash"; fi ;;
-  *) exit 2 ;;
-esac
-`);
-  stub("git", `printf '%s\\n' "$*" >> "$LOG/git"\nexec "$REAL_GIT" "$@"\n`);
-  stub("npm", `printf '%s\\n' "$*" >> "$LOG/npm"\n`);
+  stub("gh", ghStub);
+  stub("git", `#!/bin/sh\nset -eu\nprintf '%s\\n' "$*" >> "$LOG/git"\nexec "$REAL_GIT" "$@"\n`);
+  stub("npm", `#!/bin/sh\nset -eu\nprintf '%s\\n' "$*" >> "$LOG/npm"\n`);
+  const which = (name: string) => execFileSync("which", [name], { encoding: "utf8" }).trim();
   const env = {
     ...process.env,
-    REAL_GIT: execFileSync("which", ["git"], { encoding: "utf8" }).trim(),
+    REAL_GIT: which("git"), REAL_JQ: which("jq"),
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`, LOG: dir, ORIGIN: bare, BASE: base,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "file",
     GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
     GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
   };
-  const run = (block: string, fail = "0", queued = "0") => execFileSync("sh", ["-c", block], {
-    cwd: checkout, env: { ...env, FAIL_MERGE: fail, QUEUED: queued }, stdio: "pipe",
-  });
-  return { dir, checkout, bare, base, feature, run };
+  /** Runs the block as a paste would, and returns the shell's exit status. */
+  const run = (block: string, shell: typeof shells[number], world: { failMerge?: boolean; queued?: boolean; failRead?: boolean } = {}) =>
+    spawnSync(shell.path!, [...shell.flags, "-c", block], {
+      cwd: checkout, stdio: "pipe", encoding: "utf8",
+      env: { ...env, FAIL_MERGE: world.failMerge ? "1" : "0", QUEUED: world.queued ? "1" : "0", FAIL_READ: world.failRead ? "1" : "0" },
+    }).status;
+  const read = (file: string) => readFileSync(path.join(dir, file), "utf8");
+  const merged = () => existsSync(path.join(dir, "merge-calls"));
+  /** The repository's tag as [object type, commit it names], or null when the repository has none. */
+  const repositoryTag = (tag = "v0.5.5") => {
+    try {
+      return [git(bare, ["cat-file", "-t", `refs/tags/${tag}`]).trim(), git(bare, ["rev-parse", `refs/tags/${tag}^{}`]).trim()];
+    } catch {
+      return null;
+    }
+  };
+  const apiCalls = () => existsSync(path.join(dir, "gh-api")) ? read("gh-api").trimEnd().split("\n").map((line) => JSON.parse(line) as string[]) : [];
+  return { dir, bin, checkout, bare, base, feature, run, read, merged, repositoryTag, apiCalls };
 }
 
-describe("the printed block", () => {
-  it.each(["base in another worktree", "dirty file changed by merge"])("pushes the squash tag before handling a %s", async (scenario) => {
-    const { dir, checkout, bare, run } = blockCheckout();
-    if (scenario === "base in another worktree") git(checkout, ["worktree", "add", path.join(dir, "second"), "replay/main"]);
-    else writeFileSync(path.join(checkout, "README.md"), "uncommitted edit\n");
+describe.each(shells)("the printed block in $name", (shell) => {
+  const test = it.skipIf(shell.path === null);
+  const tagRead = [
+    "--paginate", "repos/BeniCheni/elenchus/git/matching-refs/tags/v0.5.5?per_page=100", "--jq",
+    '.[].ref | select(. == "refs/tags/v0.5.5" or startswith("refs/tags/v0.5.5/"))',
+  ];
+
+  test("passes the standing records as one body and tags the PR squash through gh even when the base advances", async () => {
+    const { checkout, bare, feature, run, read, merged, repositoryTag, apiCalls, dir } = blockCheckout();
     const block = await releaseReview();
-    expect(() => run(block)).toThrow();
-    const squash = readFileSync(path.join(dir, "squash"), "utf8");
-    expect(git(bare, ["rev-parse", "refs/tags/v0.5.5^{}"]).trim()).toBe(squash);
+    expect(run(block, shell, { failMerge: true })).not.toBe(0);
+    expect(run(block, shell, { queued: true })).not.toBe(0);
+    expect(repositoryTag()).toBeNull();
+    expect(apiCalls()).toEqual([tagRead, tagRead]);
+    expect(existsSync(path.join(dir, "npm"))).toBe(false);
+    expect(read("git")).toBe("check-ref-format refs/tags/v0.5.5\n".repeat(2));
+
+    expect(run(block, shell)).toBe(0);
+    expect(merged()).toBe(true);
+    expect(read("body")).toBe(releaseBody);
+    const squash = read("squash");
+    const tip = git(bare, ["rev-parse", "refs/heads/replay/main"]).trim();
+    expect(tip).not.toBe(squash);
+    expect(squash).not.toBe(feature);
+    expect(repositoryTag()).toEqual(["tag", squash]);
+    const tagObject = git(bare, ["rev-parse", "refs/tags/v0.5.5"]).trim();
+    expect(git(bare, ["cat-file", "-p", tagObject])).toBe(
+      `object ${squash}\ntype commit\ntag v0.5.5\ntagger Operator <operator@example.com> 0 +0000\n\nv0.5.5 — ${subject}\n`,
+    );
+    expect(apiCalls().slice(2)).toEqual([
+      tagRead,
+      ["--method", "POST", "repos/BeniCheni/elenchus/git/tags", "-f", "tag=v0.5.5", "-f", `message=v0.5.5 — ${subject}`,
+        "-f", `object=${squash}`, "-f", "type=commit", "--jq", ".sha"],
+      ["--method", "POST", "repos/BeniCheni/elenchus/git/refs", "-f", "ref=refs/tags/v0.5.5", "-f", `sha=${tagObject}`, "--silent"],
+    ]);
+    expect(read("git").split("\n").slice(2)).toEqual([
+      "check-ref-format refs/tags/v0.5.5",
+      "fetch origin +refs/heads/replay/main:refs/remotes/origin/replay/main refs/tags/v0.5.5:refs/tags/v0.5.5",
+      `merge-base --is-ancestor ${squash} refs/remotes/origin/replay/main`,
+      "switch -- replay/main",
+      "merge --ff-only refs/remotes/origin/replay/main",
+      "",
+    ]);
+    expect(git(checkout, ["branch", "--show-current"]).trim()).toBe("replay/main");
+    expect(git(checkout, ["rev-parse", "HEAD"]).trim()).toBe(tip);
+    expect(git(checkout, ["rev-parse", "v0.5.5"]).trim()).toBe(tagObject);
+    expect(read("npm")).toBe("run typecheck\ntest\nrun build\n");
   });
 
-  it.each(["local tag", "late origin tag", "unreadable origin", "separate push URL", "two push URLs",
-    "push URL with trailing LF", "shared URL with embedded LF", "shared URL with horizontal tab",
-    "shared URL with C1 control", "shared URL with Unicode line separator"])("stops before merge for %s", async (scenario) => {
-    const { dir, checkout, bare, base, run } = blockCheckout();
+  test.each([
+    ["the tag reaching the repository after the print", {}, "refs/tags/v0.5.5"],
+    ["a ref below the tag reaching the repository after the print (25-1)", {}, "refs/tags/v0.5.5/rc"],
+    ["a ref above the tag reaching the repository after the print", { tag: "rel/v{version}" }, "refs/tags/rel"],
+    ["a tag name git refuses (25-1)", { version: "0.5.5 rc" }, null],
+    ["a repository the read cannot reach", {}, null],
+  ] as const)("stops before the merge for %s", async (scenario, change, late) => {
+    const { bare, base, run, merged, apiCalls, read } = blockCheckout();
+    const block = await releaseReview(change);
+    if (late) git(bare, ["update-ref", late, base]);
+    const before = git(bare, ["for-each-ref"]);
+    expect(run(block, shell, { failRead: scenario.startsWith("a repository") })).not.toBe(0);
+    expect(merged()).toBe(false);
+    expect(apiCalls().every((call) => call[0] === "--paginate")).toBe(true);
+    expect(apiCalls()).toHaveLength(scenario.startsWith("a tag name") ? 0 : 1);
+    expect(read("git").trimEnd().split("\n")).toEqual([expect.stringMatching(/^check-ref-format refs\/tags\//)]);
+    expect(git(bare, ["for-each-ref"])).toBe(before);
+  });
+
+  test("goes on past a longer tag that only starts with the same name", async () => {
+    const { bare, base, run, read, repositoryTag } = blockCheckout();
+    const block = await releaseReview();
+    for (const near of ["refs/tags/v0.5.50", "refs/tags/v0.5.5-rc", "refs/tags/v0.5"]) git(bare, ["update-ref", near, base]);
+    expect(run(block, shell)).toBe(0);
+    expect(repositoryTag()).toEqual(["tag", read("squash")]);
+  });
+
+  // What the checkout and its origin hold no longer decides whether the tag reaches the repository.
+  test.each([
+    ["a ref below the tag in the checkout (25-1, 25-2)", null as number | null],
+    ["a stale tracking ref (25-2)", 0],
+    ["remote.origin.mirror (25-2)", 0],
+    ["a broken loose tag ref in the checkout (25-2)", null],
+    ["remote.origin.uploadpack reading another repository (25-3)", null],
+    ["remote.origin.receivepack writing another repository that has the tag (25-3)", 0],
+    ["origin being a fork without the merge commit (25-4)", null],
+    ["a local tag of the same name", null],
+    ["an origin that cannot be read", null],
+    ["a separate push URL", 0],
+    ["two push URLs", 0],
+    ["a base held by another worktree", null],
+    ["a dirty file the merge changes", null],
+  ] as const)("tags the squash on the repository despite %s", async (scenario, status) => {
+    const { dir, bin, checkout, bare, base, run, read, merged, repositoryTag } = blockCheckout();
     const block = await releaseReview();
     const tag = "refs/tags/v0.5.5";
-    const other = path.join(dir, "publish.git");
+    const other = path.join(dir, "other.git");
+    const program = (name: string, verb: string) => {
+      const file = path.join(bin, name);
+      writeFileSync(file, `#!/bin/sh\nexec "$REAL_GIT" ${verb} ${JSON.stringify(other)}\n`);
+      chmodSync(file, 0o755);
+      return file;
+    };
     switch (scenario) {
-      case "local tag": git(checkout, ["update-ref", tag, base]); break;
-      case "late origin tag": git(bare, ["update-ref", tag, base]); break;
-      case "unreadable origin": git(checkout, ["remote", "set-url", "origin", other]); break;
-      case "separate push URL":
+      case "a ref below the tag in the checkout (25-1, 25-2)": git(checkout, ["update-ref", `${tag}/rc`, base]); break;
+      case "a stale tracking ref (25-2)":
+        git(checkout, ["commit", "--allow-empty", "-m", "set by hand"]);
+        git(checkout, ["update-ref", "refs/remotes/origin/replay/main", "HEAD"]);
+        break;
+      case "remote.origin.mirror (25-2)": git(checkout, ["config", "remote.origin.mirror", "true"]); break;
+      case "a broken loose tag ref in the checkout (25-2)":
+        writeFileSync(path.join(checkout, ".git", "refs", "tags", "v0.5.5"), "garbage\n");
+        break;
+      case "remote.origin.uploadpack reading another repository (25-3)":
+        git(dir, ["clone", "--bare", bare, other]);
+        git(checkout, ["config", "remote.origin.uploadpack", program("other-upload-pack", "upload-pack")]);
+        break;
+      case "remote.origin.receivepack writing another repository that has the tag (25-3)":
+        git(dir, ["clone", "--bare", bare, other]);
+        git(other, ["update-ref", tag, base]);
+        git(checkout, ["config", "remote.origin.receivepack", program("other-receive-pack", "receive-pack")]);
+        break;
+      case "origin being a fork without the merge commit (25-4)":
+        git(dir, ["clone", "--bare", bare, other]);
+        git(checkout, ["remote", "set-url", "origin", other]);
+        break;
+      case "a local tag of the same name": git(checkout, ["update-ref", tag, base]); break;
+      case "an origin that cannot be read": git(checkout, ["remote", "set-url", "origin", other]); break;
+      case "a separate push URL":
         git(dir, ["clone", "--bare", bare, other]);
         git(other, ["update-ref", tag, base]);
         git(checkout, ["remote", "set-url", "--push", "origin", other]);
@@ -395,46 +622,17 @@ describe("the printed block", () => {
       case "two push URLs":
         for (const url of [bare, other]) git(checkout, ["remote", "set-url", "--add", "--push", "origin", url]);
         break;
-      case "push URL with trailing LF": git(checkout, ["remote", "set-url", "--push", "origin", bare + "\n"]); break;
-      default: {
-        const separator = { "shared URL with embedded LF": "\n", "shared URL with horizontal tab": "\t",
-          "shared URL with C1 control": "\u009b", "shared URL with Unicode line separator": "\u2028" }[scenario]!;
-        const shared = path.join(dir, "origin" + separator + "repo.git");
-        git(dir, ["clone", "--bare", bare, shared]);
-        git(checkout, ["remote", "set-url", "origin", shared]);
-      }
+      case "a base held by another worktree": git(checkout, ["worktree", "add", path.join(dir, "second"), "replay/main"]); break;
+      default: writeFileSync(path.join(checkout, "README.md"), "uncommitted edit\n");
     }
-    expect(() => run(block, "1")).toThrow();
-    expect(existsSync(path.join(dir, "merge-calls"))).toBe(false);
-  });
-
-  it("passes the standing records as one body and tags the PR squash even when the base advances", async () => {
-    const { dir, checkout, bare, feature, run } = blockCheckout();
-    const block = await releaseReview();
-    const tags = () => git(checkout, ["tag", "--list"]);
-    expect(tags()).toBe("");
-    expect(() => run(block, "1")).toThrow();
-    expect(() => run(block, "0", "1")).toThrow();
-    expect(tags()).toBe("");
-    expect(existsSync(path.join(dir, "npm"))).toBe(false);
-    expect(readFileSync(path.join(dir, "git"), "utf8")).not.toMatch(/^(fetch|switch|merge|tag|push) /m);
-
-    run(block);
-    const read = (file: string) => readFileSync(path.join(dir, file), "utf8");
-    expect(read("body")).toBe(releaseBody);
-    const squash = read("squash");
+    const exit = run(block, shell);
+    expect(merged()).toBe(true);
+    expect(repositoryTag()).toEqual(["tag", read("squash")]);
+    if (status === 0) expect(exit).toBe(0);
+    else expect(exit).not.toBe(0);
+    // Only a block that runs to its end brings the checkout to the repository's base.
     const tip = git(bare, ["rev-parse", "refs/heads/replay/main"]).trim();
-    expect(tip).not.toBe(squash);
-    expect(squash).not.toBe(feature);
-    expect(read("git").split("\n")).toEqual(expect.arrayContaining([
-      "fetch origin refs/heads/replay/main:refs/remotes/origin/replay/main",
-      "merge --ff-only refs/remotes/origin/replay/main",
-      `tag -a v0.5.5 ${squash} -m v0.5.5 — ${subject}`,
-    ]));
-    expect(git(checkout, ["branch", "--show-current"]).trim()).toBe("replay/main");
-    expect(git(checkout, ["rev-parse", "HEAD"]).trim()).toBe(tip);
-    expect(git(checkout, ["rev-parse", "v0.5.5^{}"]).trim()).toBe(squash);
-    expect(git(bare, ["rev-parse", "refs/tags/v0.5.5^{}"]).trim()).toBe(squash);
-    expect(read("npm")).toBe("run typecheck\ntest\nrun build\n");
+    if (status === 0) expect(git(checkout, ["rev-parse", "HEAD"]).trim()).toBe(tip);
+    else expect(git(checkout, ["rev-parse", "HEAD"]).trim()).not.toBe(tip);
   });
 });
