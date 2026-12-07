@@ -74,8 +74,10 @@ cannot see is `null` with the source `"not reported"`, never a copy of the reque
 }
 ```
 
-Only comments by the logins in `record_authors` can carry records. `check` reports an ignored
-comment from another account when it contains a JSON fence.
+Only comments by the logins in `record_authors` can carry records, and a pass that names its
+own `record_authors` takes its record only from those logins. `check` reports an ignored
+comment from another account when it contains a JSON fence, and names the pass when the
+account may post other passes.
 
 A v1.2 re-read sets `reread: true` on a later record of the same pass, with a later output SHA.
 Its latest record supplies that pass's route, findings and coverage. The posting sequence
@@ -85,24 +87,38 @@ recorded SHA chain. A record can include `next_route` with `runtime`, `model`, `
 corresponding field, and records each choice in the stamp. Optional
 `coverage.reviewed_paths` accounts for each manifest path alongside `skipped`.
 A later unmarked correction at the same input and output SHAs replaces the standing v1.2
-record in its existing slot. Both `status` and `check` name the two comment IDs. v1.2 SHA
+record in its existing slot, a re-read's included. It keeps every finding ID of the record
+it replaces. Both `status` and `check` name the two comment IDs. v1.2 SHA
 fields use all 40 hex digits.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `elenchus status <pr>` | Where the review stands: each pass's record, output commit and comment, the next step, and, once every pass is recorded, whether the head still equals the last recorded output. `--json` for machines. |
+| `elenchus status <pr>` | Where the review stands: each pass's record, output commit and comment, the next step, and, once every pass is recorded, whether the head still equals the last recorded output. It compares the head with the records, so the step it names is the re-read a moved head needs when that comes first. `--json` for machines. |
 | `elenchus check <pr>` | Every rule, below. Prints `ok`, or one `FAIL`, `UNVERIFIED` or `NOTICE` line per problem. |
 | `elenchus prep <pr> <pass> --seat-keychain-service <name> [route flags]` | Prepares the seat's clone for the next pass, at the expected commit, with its installs, a deny profile in the vendor's own format, a stamp of the route and a coverage manifest; then prints the line that launches it. `--root` moves the seats from `~/.elenchus/seats`. |
-| `elenchus authorize <pr> [--dry-run] [--app-keychain-service <name>]` | Checks completeness, configured blockers, allowed head changes and required CI checks, then posts the success status as the configured App. Dry-run prints the decision. |
-| `elenchus handoff <pr>` | Prints a release block with the reviewed head, squash subject and body. The block reads the PR's merge commit after merging, fetches the base, and tags and pushes that commit before updating the local base branch. `--subject` overrides the changelog subject. |
+| `elenchus authorize <pr> [--dry-run] [--base <ref>] [--app-keychain-service <name>]` | Checks completeness, configured blockers, allowed head changes and required CI checks, then posts the success status as the configured App. It serves a pull request whose base is the repository's default branch, or the one base `--base` names. Dry-run prints the decision. |
+| `elenchus handoff <pr>` | Prints a release block with the reviewed head, squash subject and body. The block reads the repository's refs around the tag before merging, reads the PR's merge commit after it, creates the annotated tag on that commit through `gh api`, and only then fetches and updates the local base branch. `--subject` overrides the changelog subject. |
 
 `<pr>` is `owner/repo#n` or a pull-request URL. `check` exits 0 with no `FAIL`, 1 with one, and
 2 when it cannot run. `authorize` exits 1 for each refusal and 2 for an execution error.
-It reads configuration at the base branch's tip and prints that ref and commit in its decision.
 It posts only success, at the evaluated head. The decision lists each blocker and the shape
 that admitted each qualifying commit after the review.
+
+A status rests on a commit, not on a pull request, so a second pull request with the same
+head would carry the first one's status. `authorize` therefore never lets a pull request
+choose its configuration by choosing its base. It serves only a pull request whose base is
+the repository's default branch, and refuses any other before it reads a configuration. The
+operator serves one other base by naming it, as the replay does with `--base replay/main`;
+a pull request against any base but the named one is refused. The configuration is read at
+that base's tip when `authorize` runs. Its first line, `configuration: base <ref> <sha>`,
+names the ref and that commit, and so does the posted status's description. A base ref too
+long to fit GitHub's 140 characters with the commit is refused.
+
+After that line `authorize` prints one `record: pass <id> comment <id> posted by <login>` line
+for each standing record, before it decides and before it reads the App's key, so the
+operator reads who posted each pass before allowing the key.
 
 `check`'s rules:
 
@@ -113,14 +129,14 @@ that admitted each qualifying commit after the review.
 | `pass` | The record names a configured pass. |
 | `pr` | The record names the pull request it is posted on. |
 | `sha-chain` | Each pass starts from the previous recorded pass's output (a re-read may start after it), and every output is in the head's history. |
-| `commits` | A writing pass lists exactly the commits it added. |
-| `route` | The observed model and effort are ones the configuration accepts for what was requested. |
+| `commits` | A writing pass lists exactly the commits it added. The record of a pass whose `seat_kind` is `read-only` lists none. |
+| `route` | The observed model and effort are ones the configuration accepts for what was requested, and an observed value names its source. A pass with a `route` of its own records a listed runtime and requests a listed model and effort. |
 | `authors` | The record's runtime is a configured vendor, and its commits carry that vendor's identity. |
 | `posted_by` | The record's `posted_by` is the comment's author. |
 | `retries` | A rejected record goes back to its seat, and is escalated to a person past `retry_cap` failed attempts; a record's `retries` matches the failures its comments show. |
-| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. The standing synthesis or ruling and every record in its replacement chain, the original included, are one round. |
-| `coverage` | For passes marked `coverage`, the record accounts for every path in the diff. Named reviewed paths must match the manifest without gaps or overlap. |
-| `head` | Commits after the last review fall within the configured allowed set or need a re-read. |
+| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. The standing synthesis or ruling and every record in its replacement chain, the original included, are one round. With `finding_flow.carry_every_id`, each carrying pass's standing record and the standing ruling also repeat every ID in every record posted before them, whichever pass first carried it and whichever round it was. |
+| `coverage` | For passes marked `coverage`, the record accounts for every path in the diff. Named reviewed paths must match the manifest without gaps or overlap. A record that reports no coverage is UNVERIFIED under `true` and fails under `"required"`. |
+| `head` | Commits after the last review fall within the configured allowed set or need a re-read. With no reviewed boundary to judge them, a head past the last record's output fails when the next pass does not write. |
 | `ci` | When the head has moved past the reviewed boundary, each configured check is successful at that head and comes from its required App when pinned. |
 
 `authorize` also requires all configured passes to have valid records, enforces configured
@@ -134,16 +150,21 @@ a status other than `contested`. After any earlier pass without a valid record, 
 the pass that needs a v1.2 record for authorization when a gate is configured, or sends the
 review to the ruling pass when the ruling is missing, stale or leaves findings unsettled.
 Only `authorize` checks whether the gate meets its configuration requirements.
-`status` makes no head compare, so a re-read that `check` requires comes before the pass
-`status` names.
+A standing synthesis is stale once an earlier pass posts a record after it: `status` then
+names the synthesis pass, and `authorize` refuses until the synthesis and the ruling re-read.
+`status` classifies the commits after the reviewed boundary as `check` does. When they need
+a re-read, or the head is past the last record with no boundary to judge it, `status` names
+that pass unless an earlier step is still open.
 A same-SHA replacement under schema
 v1.2 must precede any standing
-record from a later configured pass. `authorize` reports accepted replacements with both
-comment IDs. People choose different vendors for the build and the cold review; that
+record from a later configured pass, except that a re-read's correction waits only for the
+later passes that recorded after that re-read. `authorize` reports accepted replacements
+with both comment IDs. People choose different vendors for the build and the cold review; that
 separation is a human review rule, not a configuration setting.
 
 A merged pull request is named in one line. Its base is the merge commit's first parent when
-available, and range rules are skipped. A comparison with 300 or more files uses the merge
+available, and range rules are skipped. When that commit holds no configuration, the error says
+where it was read from and names `--config`. A comparison with 300 or more files uses the merge
 base's and input commit's recursive trees to reconstruct coverage, with renames represented
 as a deletion and an addition. A truncated tree fails the coverage check.
 
@@ -200,6 +221,19 @@ green). Each is required only by the command that uses it.
 [`examples/kickoff.elenchus.json`](examples/kickoff.elenchus.json) is one adopter's complete
 file.
 
+A pass can carry three more fields:
+
+- `coverage` is `true` or `"required"`. Under `"required"` a record that reports no coverage
+  fails `check`; under `true` it is UNVERIFIED.
+- `record_authors` lists the logins whose comments count as that pass's record, in place of the
+  top-level list. A comment from any other login is ignored for that pass with a notice. While
+  every seat posts through one account this changes nothing. It is the hook for a machine
+  account: once seats post as one login and the maintainer as another, the ruling pass names
+  the maintainer's, and no seat can post a ruling.
+- `route` holds the pass's record to `runtimes`, `models` and `efforts`, each a list and each
+  optional. The record's runtime, requested model and requested effort must be listed. The
+  vendor table still decides whether what was observed counts as what was requested.
+
 Handoff refuses `handoff.merge_command` without `{merge_body}`. Include the placeholder where the merge CLI accepts its
 squash body, for example `--body {merge_body}`. The renderer shell-quotes it as one
 argument, just as it quotes `{merge_message}` for the subject. Each line names the configured
@@ -209,23 +243,30 @@ observation carries the request and its source. The trailers use the first confi
 of each vendor with a PR commit or a standing record, in vendor order. Vendors with an
 empty authors list contribute no trailer.
 
-Elenchus folds runs of control characters in the block's input values to one space and refuses handoff templates or green commands that contain them.
-Run the block in the target checkout using sh, Bash or zsh. The block requires one control-free URL for both fetching from and pushing to origin and refuses otherwise.
-Handoff checks the repository for the tag when it prints the block. At paste time the block checks the local tag and reads origin immediately before merging.
-After the merge it reads the PR's merge commit, stops if that commit is absent, fetches the base, then tags the merge commit and pushes the tag before switching to the base, fast-forwarding and running the green commands.
-That order lets a dirty file or a base branch held by another worktree stop the checkout update after the tag has reached origin.
-If a tag lands between the last read and the merge, the merge has run and either the fetched tag stops local tag creation or the non-forcing push refuses to overwrite it, leaving the operator to resolve the release and tag by hand.
+Elenchus folds runs of control characters in the record and changelog values to one space and refuses handoff templates or green commands that contain them.
+The version, the tag and the base name refs, so a control in one of them is refused, as are a tag that begins with a dash and a repository name the block's API paths cannot carry.
+Run the block in the target checkout using sh, Bash or zsh, signed in to `gh` with an account that can merge the pull request and create a tag in its repository.
+
+The tag has one channel: the repository the block merges, through `gh`. No git remote of the checkout is in its path.
+Handoff reads that repository's refs around the tag when it prints the block, and the block makes the same read immediately before merging: one `gh api` GET of the matching refs, which stops the block when the tag exists, when a ref exists below `refs/tags/<tag>/`, when a leading part of the tag's name is already a ref, or when the read fails. Before that read the block runs `git check-ref-format` on the tag's ref name.
+After the merge it reads the PR's merge commit and stops if that commit is absent. It then creates the annotated tag object on that commit and the tag's ref, each with one `gh api` POST.
+Only then does the checkout fetch the base and the tag from origin. The block stops there unless the fetched base holds the merge commit, which is how a checkout whose origin is another repository shows itself. It then switches to the base, fast-forwards and runs the green commands.
+That order lets anything in the checkout stop the checkout's update only after the tag is in the repository: a dirty file, a base branch held by another worktree, a local tag of the same name, or an origin that is a fork, has a separate push URL, or names another program to fetch from.
+If a tag lands between the last read and the merge, the merge has run and the ref's creation refuses to overwrite it, leaving the operator to resolve the release and tag by hand.
 
 Optional `finding_flow` names `opens`, ordered `carries`, and the later `ruling` pass.
 `escalate_to` supplies the escalation addressee. `gate` declares the status `context`,
 `app_id`, `required_checks` (each `name` and optional `app_id`),
-`blocking_unverified` rules, and `allowed_changes`. The allowed set names `paths`,
+`blocking_unverified` rules, and `allowed_changes`. `blocking_unverified` takes `coverage`,
+`route` (every unreported model or effort), and `model` or `effort` to block on that one value
+alone. `finding_flow.carry_every_id` turns on the wider `finding-carry` rule above. The allowed set names `paths`,
 `reread_pass` and optional `version_only` settings for the version `file`, test globs and
 `pattern`. The default version pattern accepts `MAJOR.MINOR.PATCH` with an optional
 prerelease. `authorize` requires `gate.allowed_changes`, `finding_flow.ruling`, at least one
 carrying pass in `finding_flow.carries` and at least one required check.
 Unknown configuration keys produce notices in `status` and `check` and refusals in `authorize`.
-The adoption example blocks unverified coverage.
+The adoption example blocks unverified coverage, requires coverage of its cold review and
+synthesis, and carries every finding ID.
 
 The reviewed boundary is the standing record of `reread_pass`. Commits after it, including
 executor commits, need green CI at the new head and one of these shapes.
@@ -315,8 +356,10 @@ requires the configured App's review status. The seat token has its own reposito
   It refuses redirects. All other reads use the GET-only client.
 - **git.** git runs only through an allowlist of `prep`'s exact invocations in `src/git.ts`, with
   hooks turned off. The only other program `prep` runs is `npm ci`.
-- **Releases.** `handoff` prints the release block, the merge, tag and push for the
-  maintainer to run.
+- **Releases.** `handoff` prints the release block for the maintainer to run, and runs none
+  of it. The block's writes are the configured merge command and two `gh api` POSTs to the
+  merged repository, `git/tags` for the annotated tag object and `git/refs` for its ref.
+  Its other `gh` calls read. It pushes nothing with git.
 
 Two limits to know. The deny profiles `prep` writes are seatbelts that stop the direct forms,
 not a guarantee: they miss a +refspec push such as `git push origin +HEAD:main`, `--force` after
@@ -360,8 +403,12 @@ and a merge waits for that proof. In order:
    repository-defined passes. Live proof on the replay precedes adopter enablement.
 4. **Adoption.** elenchus supports commit-pinned installs and release blocks built from the
    PR's records, base and merge commit. After Kickoff v0.6.0, its review skill adds the seat-record
-   block and calls the pinned tool. The gate on adopter default branches
-   follows, including the bot-workflow path.
+   block and calls the pinned tool. What an adopter's default branch needs from the gate is
+   in the tool: `authorize` serves the default branch's configuration alone, a pass can name
+   who posts its record, the finding IDs are followed from whichever record first carries them,
+   `status` and `check` both see a moved head, and the release tag goes through the merged
+   repository. The adopter's half is its own: the pin, its gate configuration, its ruleset,
+   and the workflows that post the status on bot pull requests.
 5. **Seats that start themselves.** `elenchus run` launches a confirmed route and checks its
    observation before the seat pushes. Claude Code first, then Codex.
 

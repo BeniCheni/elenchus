@@ -56,6 +56,19 @@ describe("14: the configuration names, per pass, the logins whose comments count
     expect(counted.status).toContain("pass 0: rejected, brief the cold review, seat briefing");
   });
 
+  it("ignores unparseable JSON that names a pass its poster may not post, and counts it for a poster who may", async () => {
+    const broken = (login: string) => graphGh({
+      head: A, baseSha: Z, baseRef: "main", nodes,
+      comments: [comment(1, '```json\n{ "seat_record": 1, "pass": "3", \n```', "2026-12-06T00:00:00Z", login)],
+    });
+    const forged = await loadReview(broken("seat-bot"), "BeniCheni/elenchus", 1, config);
+    expect(formatCheck(buildCheck(forged))).toBe(
+      `NOTICE records no seat records\nNOTICE record_authors ${url(1)} comment by seat-bot ignored for pass 3 records\n`,
+    );
+    const counted = await loadReview(broken("BeniCheni"), "BeniCheni/elenchus", 1, config);
+    expect(formatStatus(buildStatus(counted))).toMatch(/\npass 3: rejected, adjudication, seat CEO, invalid JSON: /);
+  });
+
   it.each([
     [{ record_authors: "BeniCheni" }, "config.passes[5].record_authors must be a list of strings"],
     [{ record_authors: [] }, "config.passes[5].record_authors must name at least one login"],

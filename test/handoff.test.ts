@@ -130,6 +130,24 @@ describe("handoff", () => {
     await expect(buildHandoff(client, "BeniCheni/elenchus", 1, kickoffConfig(), "Release")).rejects.toThrow(message);
   });
 
+  it.each([[{ message: "Not Found" }], [[{ name: "v2" }]], [null]])("refuses an answer that is not a list of refs: %j", async (answer) => {
+    const inner = gh({ headVersion: "2", baseVersion: "1" });
+    const client: GhClient = { get: async (apiPath, options) => apiPath.includes("/git/matching-refs/") ? answer : inner.get(apiPath, options) };
+    await expect(buildHandoff(client, "BeniCheni/elenchus", 1, kickoffConfig(), "Release"))
+      .rejects.toThrow("handoff cannot establish whether tag v2 can be created");
+  });
+
+  it("encodes a tag's first part in the read's path, at print time and in the block", async () => {
+    const config = kickoffConfig();
+    config.handoff!.tag = "v{version}#1%x";
+    const tagReads: TagRead[] = [];
+    const block = await buildHandoff(gh({ headVersion: "2", baseVersion: "1", tagReads }), "BeniCheni/elenchus", 1, config, "Release");
+    expect(tagReads).toEqual([{ path: "/repos/BeniCheni/elenchus/git/matching-refs/tags/v2%231%25x?per_page=100", paginate: true }]);
+    expect(block).toContain("gh api --paginate 'repos/BeniCheni/elenchus/git/matching-refs/tags/v2%231%25x?per_page=100' --jq");
+    expect(block).toContain(`select(. == "refs/tags/v2#1%x" or startswith("refs/tags/v2#1%x/"))`);
+    expect(block).toContain("-f 'tag=v2#1%x' ");
+  });
+
   it("reads the refs around the tag in one paginated GET, and prints past a longer name with the same start", async () => {
     const tagReads: TagRead[] = [];
     const client = gh({ headVersion: "2", baseVersion: "1", tagRefs: ["refs/tags/v20", "refs/tags/v2.1"], tagReads });
