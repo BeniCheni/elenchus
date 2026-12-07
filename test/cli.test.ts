@@ -63,7 +63,7 @@ describe("the built command", () => {
       body: fenced({
         seat_record: 1, pr: 1, pass: "0", runtime: "Claude Code",
         model: { requested: "claude-fable-5-2", observed: null, source: "not reported" },
-        effort: { requested: "xhigh", observed: "xhigh" },
+        effort: { requested: "xhigh", observed: "xhigh", source: "session transcript" },
         route: { recommended_by: null, confirmed_by: null },
         input_sha: sha, output_sha: sha, commits: [], findings: [], verdict: "ok",
       }),

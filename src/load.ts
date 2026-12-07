@@ -114,6 +114,8 @@ function parseAttempts(
   const passOrder = new Map(config.passes.map(({ id }, index) => [id, index]));
   const attempts: Attempt[] = [];
   const latestByPass = new Map<string, RecordedPosting>();
+  // The posting that opened each pass's standing slot: a correction keeps the slot it replaces.
+  const slotByPass = new Map<string, RecordedPosting>();
   const notices: Notice[] = [];
   const unreadable: UnreadableEvent[] = [];
   for (const comment of ordered) {
@@ -168,12 +170,23 @@ function parseAttempts(
         usesCurrentSchema(record, prior.record) && sameRange(record, prior.record)
         ? prior.id : undefined;
       const position = passOrder.get(pass);
+      const slot = slotByPass.get(pass);
+      // A re-read's slot opens after the earlier rounds, so only what later passes
+      // recorded after that re-read holds its correction back.
       if (replaces !== undefined && position !== undefined &&
-          [...latestByPass.keys()].some((id) => (passOrder.get(id) ?? -1) > position)) {
+          [...latestByPass].some(([id, later]) => (passOrder.get(id) ?? -1) > position &&
+            (!slot?.record.reread || postingOrder(later, slot) > 0))) {
         reason = "a repeat after a later pass has recorded must be marked as a re-read";
       }
+      if (record && prior && replaces !== undefined && reason === null) {
+        const kept = new Set(record.findings.map(({ id }) => id));
+        const dropped = [...new Set(prior.record.findings.map(({ id }) => id))].filter((id) => !kept.has(id));
+        if (dropped.length) reason = `a replacement must keep finding ${dropped.join(", ")} of comment ${prior.id}`;
+      }
       if (record && reason === null) {
-        latestByPass.set(pass, { record, id: comment.id, createdAt: comment.created_at, commentUrl: comment.html_url });
+        const posting = { record, id: comment.id, createdAt: comment.created_at, commentUrl: comment.html_url };
+        latestByPass.set(pass, posting);
+        if (replaces === undefined) slotByPass.set(pass, posting);
         if (replaces !== undefined) notices.push({
           rule: "record replacement",
           message: `pass ${pass} comment ${comment.id} replaces comment ${replaces} at the same SHAs`,
@@ -399,7 +412,7 @@ async function attachGit(
     }
     const record = pass.outcome.record;
     const wantsManifest = record.coverage !== undefined && (
-      config.passes.find((item) => item.id === pass.id)?.coverage === true ||
+      Boolean(config.passes.find((item) => item.id === pass.id)?.coverage) ||
       record.coverage.reviewed_paths !== undefined
     );
     try {

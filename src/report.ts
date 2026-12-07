@@ -167,6 +167,7 @@ export function buildCheck(state: ReviewState): CheckItem[] {
   checkChain(state, items);
   checkLaterRejections(state, items);
   checkFindings(state, items);
+  checkEveryId(state, items);
   checkRoutes(state, items);
   checkRetries(state, items);
   checkPostedBy(state, items);
@@ -382,6 +383,32 @@ function checkCarriedFindings(
   }
 }
 
+/** Follows each finding id from the record that first carries it into every later carrying and ruling record. */
+function checkEveryId(state: ReviewState, items: CheckItem[]): void {
+  const flow = state.config.finding_flow;
+  if (!flow?.carry_every_id) return;
+  const sources = state.passes
+    .flatMap(({ outcome }) => outcome.kind === "recorded" ? outcome.postings : [])
+    .sort(postingOrder);
+  const reported = new Set(items.filter(({ rule }) => rule === "finding-carry").map(({ pass, finding }) => `${pass}\n${finding}`));
+  for (const pass of [...flow.carries, ...(flow.ruling === undefined ? [] : [flow.ruling])]) {
+    const carrier = recorded(state, pass)?.outcome;
+    if (carrier?.kind !== "recorded") continue;
+    const have = new Set(carrier.record.findings.map(({ id }) => id));
+    for (const source of sources) {
+      if (postingOrder(source, carrier.posting) >= 0) break;
+      for (const { id } of source.record.findings) {
+        if (have.has(id) || reported.has(`${pass}\n${id}`)) continue;
+        have.add(id);
+        items.push({
+          severity: "fail", rule: "finding-carry", pass, finding: id, comment: carrier.commentUrl,
+          message: `finding ${id} from pass ${source.record.pass} record ${source.commentUrl} is missing`,
+        });
+      }
+    }
+  }
+}
+
 function checkRoutes(state: ReviewState, items: CheckItem[]): void {
   for (const pass of state.passes) {
     if (pass.outcome.kind !== "recorded") continue;
@@ -400,6 +427,15 @@ function checkObserved(
   table: Record<string, string[]> | undefined,
 ): void {
   if (pass.outcome.kind !== "recorded") return;
+  if (observed.observed !== null && !observed.source) {
+    items.push({
+      severity: "fail",
+      rule: "route",
+      pass: pass.id,
+      comment: pass.outcome.commentUrl,
+      message: `${field} observed ${observed.observed} has no source`,
+    });
+  }
   if (observed.observed === null || observed.requested === null) {
     const source = observed.observed === null ? (observed.source ?? "absent") : "request not stated";
     items.push({
@@ -486,12 +522,12 @@ function checkRetries(state: ReviewState, items: CheckItem[]): void {
 function checkCoverage(state: ReviewState, items: CheckItem[]): void {
   for (const pass of state.passes) {
     if (pass.outcome.kind !== "recorded") continue;
-    const marked = state.config.passes.find((item) => item.id === pass.id)?.coverage === true;
+    const marked = state.config.passes.find((item) => item.id === pass.id)?.coverage;
     const record = pass.outcome.record;
     if (!marked && record.coverage?.reviewed_paths === undefined) continue;
     if (!record.coverage) {
       items.push({
-        severity: "unverified",
+        severity: marked === "required" ? "fail" : "unverified",
         rule: "coverage",
         pass: pass.id,
         comment: pass.outcome.commentUrl,

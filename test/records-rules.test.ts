@@ -1,0 +1,245 @@
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import type { SeatRecord } from "../src/types.js";
+import { exampleConfig, kickoffConfig } from "./graph.js";
+import {
+  A, B, C, finding, laterRound, rec, review, roundOne, shapeConfig, url,
+  type LaterRound, type RoundOne,
+} from "./kickoff-shape.js";
+
+const fails = (check: string) => check.split("\n").filter((line) => line.startsWith("FAIL "));
+
+describe("F13: every finding id is followed from the record that first carries it", () => {
+  const every = shapeConfig({ flow: { carry_every_id: true } });
+  const carriers = new Set(["2", "2.5", "3"]);
+
+  /** Gives every carrying record the ids of every record posted before it. */
+  function repaired(records: SeatRecord[]): SeatRecord[] {
+    const seen: string[] = [];
+    return records.map((record) => {
+      const own = record.findings.map(({ id }) => id);
+      const ids = carriers.has(record.pass) ? [...new Set([...seen, ...own])] : own;
+      for (const id of ids) if (!seen.includes(id)) seen.push(id);
+      return { ...record, findings: ids.map(finding) };
+    });
+  }
+
+  type Row = { name: string; one: RoundOne; two?: LaterRound; missing: [pass: string, id: string, at: number, from: string, source: number][] };
+  // The rows of the scratch replay that printed `ok`: each drops an id an earlier record carries.
+  const rows: Row[] = [
+    { name: "G1 pass 2 opens 13 and pass 2.5 drops it",
+      one: { p1: ["1"], p2: ["1", "13"], p25: ["1"] },
+      missing: [["2.5", "13", 5, "2", 4]] },
+    { name: "G2 pass 2 opens 13, and pass 2.5 and pass 3 drop it",
+      one: { p1: ["1"], p2: ["1", "13"], p25: ["1"], p3: ["1"] },
+      missing: [["2.5", "13", 5, "2", 4], ["3", "13", 6, "2", 4]] },
+    { name: "G3 pass 2 opens 13, and every later record of both rounds drops it",
+      one: { p1: ["1"], p2: ["1", "13"], p25: ["1"] }, two: { p2: ["1"], p25: ["1"], p3: ["1"] },
+      missing: [["2", "13", 6, "2", 4], ["2.5", "13", 7, "2", 4], ["3", "13", 8, "2", 4]] },
+    { name: "G4 round two's pass 2 opens 14, and the pass 2.5 re-read and pass 3 drop it",
+      one: { p1: ["1"], p2: ["1"], p25: ["1"] }, two: { p2: ["1", "14"], p25: ["1"], p3: ["1"] },
+      missing: [["2.5", "14", 7, "2", 6], ["3", "14", 8, "2", 6]] },
+    { name: "G5 pass 2.5 opens 13 and pass 3 drops it",
+      one: { p1: ["1"], p2: ["1"], p25: ["1", "13"], p3: ["1"] },
+      missing: [["3", "13", 6, "2.5", 5]] },
+    { name: "G6 pass 2.5 opens 13 and round two's pass 2 drops it",
+      one: { p1: ["1"], p2: ["1"], p25: ["1", "13"] }, two: { p2: ["1"], p25: ["1", "13"] },
+      missing: [["2", "13", 6, "2.5", 5]] },
+    { name: "G7 pass 2.5 opens 13, and round two's pass 2 and pass 3 drop it",
+      one: { p1: ["1"], p2: ["1"], p25: ["1", "13"] }, two: { p2: ["1"], p25: ["1", "13"], p3: ["1"] },
+      missing: [["2", "13", 6, "2.5", 5], ["3", "13", 8, "2.5", 5]] },
+    { name: "G8 pass 3 drops pass 1's id 1",
+      one: { p1: ["1"], p2: ["1"], p25: ["1"], p3: [] },
+      missing: [["3", "1", 6, "1", 2]] },
+  ];
+
+  it.each(rows)("$name", async ({ one, two, missing }) => {
+    const records = [...roundOne(one), ...(two ? laterRound(2, two, false) : [])];
+    const broken = await review(records, every);
+    expect(fails(broken.check)).toEqual(missing.map(([pass, id, at, from, source]) =>
+      `FAIL finding-carry pass ${pass} finding ${id} ${url(at)} finding ${id} from pass ${from} record ${url(source)} is missing`,
+    ));
+    expect(fails((await review(repaired(records), every)).check)).toEqual([]);
+  });
+
+  it("leaves a configuration that does not ask for it as it was: G1 and G8 print no failure", async () => {
+    const usual = shapeConfig();
+    const g1 = await review(roundOne({ p1: ["1"], p2: ["1", "13"], p25: ["1"] }), usual);
+    expect(g1.state.passes[3]!.outcome).toMatchObject({ record: { findings: [finding("1"), finding("13")] } });
+    expect(fails(g1.check)).toEqual([]);
+    const g8 = await review(roundOne({ p1: ["1"], p2: ["1"], p25: ["1"], p3: [] }), usual);
+    expect(fails(g8.check)).toEqual([]);
+  });
+
+  it("reports an id once where an older rule already names it (the controls C2 and C3)", async () => {
+    const c2 = await review(roundOne({ p1: ["1"], p2: [], p25: ["1"] }), every);
+    expect(fails(c2.check)).toEqual([
+      `FAIL finding-carry pass 2 finding 1 ${url(4)} finding 1 opened in pass 1 is missing`,
+    ]);
+    const c3 = await review([
+      ...roundOne({ p1: ["1"], p2: ["1"], p25: ["1", "13"] }),
+      ...laterRound(2, { p2: ["1", "13"], p25: ["1"] }, false),
+    ], every);
+    expect(fails(c3.check)).toEqual([
+      `FAIL finding-carry pass 2.5 finding 13 ${url(7)} finding 13 from pass 2.5 record ${url(5)} is missing`,
+    ]);
+  });
+
+  it("follows an id that a correction adds: the replacement is a source", async () => {
+    const records = [
+      ...roundOne({ p1: ["1"], p2: ["1"], p25: ["1"] }),
+      rec("2.5", B, B, ["1", "13"], { verdict: "the same range, with the finding the first posting left out" }),
+    ];
+    const dropped = await review([...records, rec("3", B, B, ["1"])], every);
+    expect(dropped.check).toContain("NOTICE record replacement pass 2.5 comment 6 replaces comment 5 at the same SHAs");
+    expect(fails(dropped.check)).toEqual([
+      `FAIL finding-carry pass 3 finding 13 ${url(7)} finding 13 from pass 2.5 record ${url(6)} is missing`,
+    ]);
+    expect(fails((await review([...records, rec("3", B, B, ["1", "13"])], every)).check)).toEqual([]);
+  });
+
+  it("passes a review shaped like Kickoff PR 442: four fix rounds, with pass 2.5 opening 8 to 11", async () => {
+    const seven = ["1", "2", "3", "4", "5", "6", "7"];
+    const eleven = [...seven, "8", "9", "10", "11"];
+    const records = [
+      ...roundOne({ p1: seven, p2: seven, p25: eleven }),
+      ...laterRound(2, { p2: eleven, p25: eleven }, false),
+      ...laterRound(3, { p2: eleven, p25: eleven }, false),
+      ...laterRound(4, { p2: eleven, p25: eleven, p3: eleven }, false),
+    ];
+    const passing = await review(records, every);
+    expect(passing.state.passes.at(-1)!.outcome).toMatchObject({ record: { findings: eleven.map(finding) } });
+    expect(fails(passing.check)).toEqual([]);
+    // Its last pass 2 re-read without 8 to 11 is the case the old rules let through.
+    const without = records.map((record, index) => index === 9 ? { ...record, findings: seven.map(finding) } : record);
+    expect(fails((await review(without, every)).check)).toEqual(["8", "9", "10", "11"].map((id) =>
+      `FAIL finding-carry pass 2 finding ${id} ${url(10)} finding ${id} from pass 2.5 record ${url(5)} is missing`,
+    ));
+  });
+});
+
+describe("F2: a correction can replace a re-read at the same SHAs", () => {
+  const config = shapeConfig();
+  const one = roundOne({ p1: ["1"], p2: ["1"], p25: ["1"] });
+  const wrongModel = rec("2", B, C, ["1"], {
+    reread: true, model: { requested: "claude-fable-5-2", observed: "claude-opus-5-5", source: "session transcript" },
+  });
+  const corrected = rec("2", B, C, ["1"]);
+
+  it("fails the re-read's wrong model, and passes once an unmarked record at its SHAs replaces it", async () => {
+    const broken = await review([...one, wrongModel], config);
+    expect(fails(broken.check)).toEqual([
+      `FAIL route pass 2 ${url(6)} model requested claude-fable-5-2 observed claude-opus-5-5`,
+    ]);
+    const repair = await review([...one, wrongModel, corrected], config);
+    expect(repair.check).toBe("NOTICE record replacement pass 2 comment 7 replaces comment 6 at the same SHAs\n");
+    expect(repair.status).toContain(`pass 2: recorded, rebuttal, seat builder, output ${C}, comment ${url(7)}`);
+    // The correction keeps the re-read's place: pass 2.5's own re-read still continues from it.
+    const next = await review([...one, wrongModel, corrected, rec("2.5", C, C, ["1"], { reread: true })], config);
+    expect(fails(next.check)).toEqual([]);
+  });
+
+  it("still refuses the correction once a later pass has recorded after the re-read", async () => {
+    const late = await review([...one, wrongModel, rec("2.5", C, C, ["1"], { reread: true }), corrected], config);
+    expect(fails(late.check)).toEqual([
+      `FAIL schema pass 2 ${url(8)} a repeat after a later pass has recorded must be marked as a re-read`,
+      `FAIL route pass 2 ${url(6)} model requested claude-fable-5-2 observed claude-opus-5-5`,
+    ]);
+  });
+
+  it("still refuses a first-round correction after a later pass, and a marked repeat at the same SHAs", async () => {
+    const first = await review([...one, rec("1", A, A, ["1"])], config, B);
+    expect(fails(first.check)).toEqual([
+      `FAIL schema pass 1 ${url(6)} a repeat after a later pass has recorded must be marked as a re-read`,
+    ]);
+    const marked = await review([...one, wrongModel, { ...corrected, reread: true }], config);
+    expect(fails(marked.check)).toContain(`FAIL schema pass 2 ${url(7)} a re-read requires a later output_sha`);
+  });
+});
+
+describe("F4: a record cannot replace a standing one when it drops that record's finding ids", () => {
+  const config = shapeConfig();
+  const opened = [rec("0", A, A), rec("1", A, A, ["1", "2"])];
+
+  it("refuses a rebuttal brief mislabelled as pass 1, and keeps the cold review standing", async () => {
+    const mislabelled = await review([...opened, rec("1", A, A, [], { verdict: "the rebuttal brief" })], config);
+    expect(fails(mislabelled.check)).toEqual([
+      `FAIL schema pass 1 ${url(3)} a replacement must keep finding 1, 2 of comment 2`,
+    ]);
+    expect(mislabelled.check).not.toContain("record replacement");
+    expect(mislabelled.status).toContain(`pass 1: recorded, cold review, seat reviewer, output ${A}, comment ${url(2)}`);
+    expect(mislabelled.state.passes[1]!.outcome).toMatchObject({ record: { findings: [finding("1"), finding("2")] } });
+  });
+
+  it("passes the same comment under its own pass, and a replacement that keeps the ids", async () => {
+    const relabelled = await review([...opened, rec("1.5", A, A, [], { verdict: "the rebuttal brief" })], config);
+    expect(relabelled.check).toBe("ok\n");
+    const kept = await review([...opened, rec("1", A, A, ["1", "2", "3"])], config);
+    expect(kept.check).toBe("NOTICE record replacement pass 1 comment 3 replaces comment 2 at the same SHAs\n");
+    expect(kept.state.passes[1]!.outcome).toMatchObject({ record: { findings: ["1", "2", "3"].map(finding) } });
+  });
+
+  it("names only the ids the replacement drops", async () => {
+    const partial = await review([...opened, rec("1", A, A, ["2"])], config);
+    expect(fails(partial.check)).toEqual([`FAIL schema pass 1 ${url(3)} a replacement must keep finding 1 of comment 2`]);
+  });
+});
+
+describe("F5: an observed value needs a source, and a required coverage needs reporting", () => {
+  it.each(["model", "effort"] as const)("fails an observed %s without a source, and passes with one", async (field) => {
+    const config = shapeConfig();
+    const value = field === "model" ? "claude-fable-5-2" : "high";
+    const bare = rec("0", A, A, [], { [field]: { requested: value, observed: value } });
+    const broken = await review([bare], config);
+    expect(fails(broken.check)).toEqual([`FAIL route pass 0 ${url(1)} ${field} observed ${value} has no source`]);
+    const sourced = rec("0", A, A, [], { [field]: { requested: value, observed: value, source: "session transcript" } });
+    expect((await review([sourced], config)).check).toBe("ok\n");
+  });
+
+  it("leaves an unreported value, which names its source, unverified", async () => {
+    const unseen = rec("0", A, A, [], { effort: { requested: "high", observed: null, source: "not reported" } });
+    expect((await review([unseen], shapeConfig())).check).toBe(`UNVERIFIED route pass 0 ${url(1)} effort not reported\n`);
+  });
+
+  it("fails a pass marked \"required\" that reports no coverage, where a pass marked true stays unverified", async () => {
+    const records = [rec("0", A, A), rec("1", A, A, ["1"])];
+    const required = shapeConfig({ passes: (passes) => { passes[1]!.coverage = "required"; } });
+    expect((await review(records, required)).check).toBe(`FAIL coverage pass 1 ${url(2)} coverage not reported\n`);
+    const marked = shapeConfig({ passes: (passes) => { passes[1]!.coverage = true; } });
+    expect((await review(records, marked)).check).toBe(`UNVERIFIED coverage pass 1 ${url(2)} coverage not reported\n`);
+  });
+});
+
+describe("the opt-in record rules as configuration", () => {
+  it("are on in the adoption example: required coverage on passes 1 and 2.5, and the carry of every id", () => {
+    const example = exampleConfig();
+    expect(example.passes.filter(({ coverage }) => coverage === "required").map(({ id }) => id)).toEqual(["1", "2.5"]);
+    expect(example.finding_flow).toEqual({ opens: "1", carries: ["2", "2.5"], ruling: "3", carry_every_id: true });
+  });
+
+  it("fail under the example what the same records leave unverified or unreported without them", async () => {
+    const records = roundOne({ p1: ["1"], p2: ["1", "13"], p25: ["1"] });
+    expect((await review(records, exampleConfig())).check).toBe([
+      `FAIL finding-carry pass 2.5 finding 13 ${url(5)} finding 13 from pass 2 record ${url(4)} is missing`,
+      `FAIL coverage pass 1 ${url(2)} coverage not reported`,
+      `FAIL coverage pass 2.5 ${url(5)} coverage not reported`,
+      "",
+    ].join("\n"));
+    expect((await review(records, kickoffConfig())).check).toBe([
+      `UNVERIFIED coverage pass 1 ${url(2)} coverage not reported`,
+      `UNVERIFIED coverage pass 2.5 ${url(5)} coverage not reported`,
+      "",
+    ].join("\n"));
+  });
+
+  it.each([
+    [(raw: ReturnType<typeof exampleConfig>) => Object.assign(raw.passes[1]!, { coverage: "sometimes" }),
+      'config.passes[1].coverage must be a boolean or "required"'],
+    [(raw: ReturnType<typeof exampleConfig>) => Object.assign(raw.finding_flow!, { carry_every_id: "yes" }),
+      "config.finding_flow.carry_every_id must be a boolean"],
+  ] as const)("refuse a value that is not theirs: %#", (change, message) => {
+    const raw = exampleConfig();
+    change(raw);
+    expect(() => parseConfig(raw)).toThrow(message);
+  });
+});

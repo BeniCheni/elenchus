@@ -460,12 +460,16 @@ it("carries IDs named in an accepted correction once the synthesis re-reads", as
   expect(carry).toEqual([expect.objectContaining({ finding: "F32", message: expect.stringContaining("issuecomment-6") })]);
 });
 
-it("allows an early same-range synthesis correction to drop an ID it introduced", async () => {
+it("refuses an early same-range synthesis correction that drops an ID, and admits one that keeps it", async () => {
   const finding = { id: "F32", severity: "note", status: "open" as const };
-  const records = [record("cold"), record("synthesis", { findings: [finding] }), record("synthesis"), record("ruling")];
-  const { gh } = world({ records });
-  expect(await authorize(gh, repo, 1, { dryRun: true })).toMatchObject({
-    ok: true, items: [expect.objectContaining({ rule: "record replacement" })],
+  const chain = (correction: SeatRecord["findings"]) => world({ records: [
+    record("cold"), record("synthesis", { findings: [finding] }), record("synthesis", { findings: correction }), record("ruling"),
+  ] }).gh;
+  expect(await authorize(chain([]), repo, 1, { dryRun: true })).toMatchObject({
+    ok: false, items: [{ severity: "fail", rule: "schema", pass: "synthesis", message: "a replacement must keep finding F32 of comment 2" }],
+  });
+  expect(await authorize(chain([{ ...finding, status: "fixed" }]), repo, 1, { dryRun: true })).toMatchObject({
+    ok: true, items: [{ rule: "record replacement", message: "pass synthesis comment 3 replaces comment 2 at the same SHAs" }],
   });
 });
 
@@ -516,14 +520,30 @@ it.each(["2.5", "3"] as const)("pass %s carries a legacy ID when its marked re-r
   expect(result.items.filter(({ severity }) => severity === "fail")).toEqual([carry]);
 });
 
-it.each(["synthesis", "ruling"])("defers the whole replacement chain for the standing %s", async (pass) => {
-  const records = fullPasses.flatMap((id) => id === pass
-    ? [record(id, { findings: [rulingFinding] }), record(id, { findings: [{ ...rulingFinding, id: "F10" }] }), record(id)]
-    : [record(id)]);
-  const { gh } = world({ records, allPasses: fullPasses });
-  const result = await authorize(gh, repo, 1, { dryRun: true });
-  expect(result).toMatchObject({ ok: true, posted: false });
-  expect(result.items.map(({ rule }) => rule)).toEqual(["record replacement", "record replacement"]);
+it.each(["synthesis", "ruling"])("holds every link of the standing %s's replacement chain to the ids it replaces", async (pass) => {
+  const at = fullPasses.indexOf(pass) + 1;
+  const chain = (second: SeatRecord["findings"], third: SeatRecord["findings"]) => world({
+    allPasses: fullPasses,
+    records: fullPasses.flatMap((id) => id === pass
+      ? [record(id, { findings: [rulingFinding] }), record(id, { findings: second }), record(id, { findings: third })]
+      : [record(id)]),
+  }).gh;
+  const dropped = await authorize(chain([{ ...rulingFinding, id: "F10" }], []), repo, 1, { dryRun: true });
+  expect(dropped.ok).toBe(false);
+  expect(dropped.items.filter(({ rule }) => rule === "schema")).toEqual([at + 1, at + 2].map((id) => expect.objectContaining({
+    pass, comment: `https://github.com/BeniCheni/elenchus/pull/1#issuecomment-${id}`,
+    message: `a replacement must keep finding F9 of comment ${at}`,
+  })));
+  expect(dropped.items.some(({ rule }) => rule === "record replacement")).toBe(false);
+  const killed = { ...rulingFinding, status: "killed" as const };
+  const kept = await authorize(
+    chain([rulingFinding, { ...rulingFinding, id: "F10" }], [killed, { ...killed, id: "F10" }]), repo, 1, { dryRun: true },
+  );
+  expect(kept).toMatchObject({ ok: true, posted: false });
+  expect(kept.items.map(({ rule, message }) => [rule, message])).toEqual([
+    ["record replacement", `pass ${pass} comment ${at + 1} replaces comment ${at} at the same SHAs`],
+    ["record replacement", `pass ${pass} comment ${at + 2} replaces comment ${at + 1} at the same SHAs`],
+  ]);
 });
 
 function rulingReread(findings: SeatRecord["findings"], executorWrites: boolean, introducedByCorrection = false) {
@@ -688,14 +708,18 @@ it.each([
   expect(result.items.filter(({ rule }) => rule === "ruling")).toEqual(ok ? [] : [expect.objectContaining({ finding: "F9" })]);
 });
 
-it("RR5 admits a same-range ruling correction before the executor", async () => {
-  const records = [
+it("RR5 refuses a same-range ruling correction that drops F9 before the executor, and admits one that kills it", async () => {
+  const chain = (correction: SeatRecord["findings"]) => world({ allPasses: fullPasses, records: [
     ...fullPasses.slice(0, 5).map((pass) => record(pass)),
-    record("ruling", { findings: [rulingFinding] }), record("ruling"), record("exec"),
-  ];
-  const { gh } = world({ allPasses: fullPasses, records });
-  expect(await authorize(gh, repo, 1, { dryRun: true })).toMatchObject({
-    ok: true, posted: false, items: [expect.objectContaining({ rule: "record replacement" })],
+    record("ruling", { findings: [rulingFinding] }), record("ruling", { findings: correction }), record("exec"),
+  ] }).gh;
+  const dropped = await authorize(chain([]), repo, 1, { dryRun: true });
+  expect(dropped).toMatchObject({ ok: false, items: [
+    { rule: "schema", pass: "ruling", message: "a replacement must keep finding F9 of comment 6" },
+    { rule: "ruling", finding: "F9", message: "blocking finding F9 must be fixed or killed (status: open)" },
+  ] });
+  expect(await authorize(chain([{ ...rulingFinding, status: "killed" }]), repo, 1, { dryRun: true })).toMatchObject({
+    ok: true, posted: false, items: [{ rule: "record replacement", message: "pass ruling comment 7 replaces comment 6 at the same SHAs" }],
   });
 });
 

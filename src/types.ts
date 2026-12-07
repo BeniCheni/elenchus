@@ -66,8 +66,11 @@ export type PassConfig = {
   role: string;
   seat: string;
   seat_kind?: SeatKind;
-  /** When true, check compares the record's coverage with the manifest at input_sha. */
-  coverage?: boolean;
+  /**
+   * When set, check compares the record's coverage with the manifest at input_sha.
+   * A record that reports none is UNVERIFIED under `true` and fails under `"required"`.
+   */
+  coverage?: boolean | "required";
 };
 
 export type InstallConfig = { dir: string; lockfile: string };
@@ -103,6 +106,11 @@ export type FindingFlow = {
   opens: string;
   carries: string[];
   ruling?: string;
+  /**
+   * When true, each standing record of a carrying pass and of the ruling repeats every
+   * finding id in every record posted before it, whichever pass posted it.
+   */
+  carry_every_id?: boolean;
 };
 
 export type RequiredCheck = { name: string; app_id?: number };

@@ -276,17 +276,17 @@ function releaseReview() {
   const early = "a".repeat(40);
   const original: SeatRecord = {
     ...seat("brief"), schema_version: "1.2", input_sha: early, output_sha: early, runtime: "Codex",
-    model: { requested: "gpt-6.1-sol", observed: "gpt-6.1-sol" },
+    model: { requested: "gpt-6.1-sol", observed: "gpt-6.1-sol", source: "test" },
   };
   const reread: SeatRecord = {
     ...seat("brief"), schema_version: "1.2", reread: true,
-    model: { requested: "haiku", observed: "claude-haiku-5-5" },
+    model: { requested: "haiku", observed: "claude-haiku-5-5", source: "test" },
     effort: { requested: "xhigh", observed: null, source: "operator's log" },
   };
   const ship: SeatRecord = {
     ...seat("ship"), schema_version: "1.2", runtime: "Grok",
     model: { requested: "grok-4.7", observed: null, source: "chat log" },
-    effort: { requested: "medium", observed: "medium" },
+    effort: { requested: "medium", observed: "medium", source: "test" },
   };
   const client = gh({
     headVersion: "0.5.5", baseVersion: "0.5.4", records: [original, { ...original, verdict: "corrected" }, reread, ship],

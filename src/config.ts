@@ -16,7 +16,9 @@ export function parseConfig(value: unknown): Config {
       throw new Error(`config.passes[${index}] needs id, role and seat`);
     }
     const seatKind = optionalSeatKind(pass.seat_kind, `config.passes[${index}].seat_kind`);
-    const coverage = optionalBoolean(pass.coverage, `config.passes[${index}].coverage`);
+    const coverage = pass.coverage === "required"
+      ? "required" as const
+      : optionalBoolean(pass.coverage, `config.passes[${index}].coverage`, ' or "required"');
     return {
       id: pass.id,
       role: pass.role,
@@ -57,7 +59,7 @@ export function parseConfig(value: unknown): Config {
 
 function parseFindingFlow(value: unknown, passIds: string[], unknownKeys: string[]): FindingFlow {
   const label = "config.finding_flow";
-  const raw = fields(value, label, unknownKeys, ["opens", "carries", "ruling"]);
+  const raw = fields(value, label, unknownKeys, ["opens", "carries", "ruling", "carry_every_id"]);
   const opens = configuredPass(raw.opens, `${label}.opens`, passIds);
   const carries = stringList(raw.carries, `${label}.carries`)
     .map((id) => configuredPass(id, `${label}.carries`, passIds));
@@ -67,7 +69,12 @@ function parseFindingFlow(value: unknown, passIds: string[], unknownKeys: string
   if (ordered.some((id, i) => i > 0 && passIds.indexOf(id) <= passIds.indexOf(ordered[i - 1]!))) {
     throw new Error(`${label} passes must follow config.passes order`);
   }
-  return { opens, carries, ...(ruling !== undefined ? { ruling } : {}) };
+  const everyId = optionalBoolean(raw.carry_every_id, `${label}.carry_every_id`);
+  return {
+    opens, carries,
+    ...(ruling !== undefined ? { ruling } : {}),
+    ...(everyId !== undefined ? { carry_every_id: everyId } : {}),
+  };
 }
 
 function parseGate(value: unknown, passIds: string[], unknownKeys: string[]): GateConfig {
@@ -168,9 +175,9 @@ function parseVendor(name: string, value: unknown, unknownKeys: string[]): Vendo
   };
 }
 
-function optionalBoolean(value: unknown, label: string): boolean | undefined {
+function optionalBoolean(value: unknown, label: string, alternative = ""): boolean | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "boolean") throw new Error(`${label} must be a boolean`);
+  if (typeof value !== "boolean") throw new Error(`${label} must be a boolean${alternative}`);
   return value;
 }
 
