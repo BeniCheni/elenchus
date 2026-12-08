@@ -107,7 +107,7 @@ function checkedComments(comments: unknown[]) {
 function authorizeCli(options: {
   red?: boolean; incomplete?: boolean; omitCoverage?: boolean; correction?: boolean; changed?: boolean;
   omitRuling?: boolean; omitCarries?: boolean; command?: "status" | "check" | "authorize";
-  defaultBranch?: string; flags?: string[];
+  defaultBranch?: string; flags?: string[]; changedPath?: string;
 } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "elenchus-cli-authorize-"));
   const fixtures = path.join(dir, "fixtures");
@@ -149,14 +149,18 @@ function authorizeCli(options: {
   write(`/repos/BeniCheni/elenchus/commits/${head}/check-runs?filter=latest&per_page=100`, {
     check_runs: [{ name: "verify", app: { id: 15368 }, head_sha: head, status: "completed", conclusion: options.red ? "failure" : "success" }],
   });
+  write(`/repos/BeniCheni/elenchus/commits/${head}/statuses?per_page=100`, []);
   if (options.correction) write(`/repos/BeniCheni/elenchus/compare/${sha}...${sha}`, { status: "identical", total_commits: 0, files: [] });
   if (options.changed) {
-    write(`/repos/BeniCheni/elenchus/compare/${sha}...${head}`, {
-      status: "ahead", total_commits: 1, commits: [{ sha: head, parents: [{ sha }] }],
-    });
+    // status reads the range once, paginated; check and authorize reach it unpaginated first.
+    for (const page of ["", "?per_page=100"]) {
+      write(`/repos/BeniCheni/elenchus/compare/${sha}...${head}${page}`, {
+        status: "ahead", total_commits: 1, commits: [{ sha: head, parents: [{ sha }] }],
+      });
+    }
     write(`/repos/BeniCheni/elenchus/git/trees/${sha}?recursive=1`, { tree: [], truncated: false });
     write(`/repos/BeniCheni/elenchus/git/trees/${head}?recursive=1`, {
-      tree: [{ path: "docs/release.md", type: "blob", mode: "100644", sha: "3".repeat(40) }], truncated: false,
+      tree: [{ path: options.changedPath ?? "docs/release.md", type: "blob", mode: "100644", sha: "3".repeat(40) }], truncated: false,
     });
   }
   const bin = fakeGh(dir);
@@ -210,6 +214,21 @@ it("authorize serves a base that is not the default branch only with --base (13)
     expect(usage.stderr).toContain("usage: elenchus status");
     expect(usage.stdout).toBe("");
   }
+});
+
+it("status compares the head itself through dist/cli.js, and names the re-read a moved head needs (25-15)", () => {
+  const [reviewed, head] = ["1".repeat(40), "2".repeat(40)];
+  // One commit past every record, outside the allowed paths: status names pass 0's re-read.
+  const moved = authorizeCli({ command: "status", changed: true, changedPath: "src/gate.ts" });
+  expect(moved.status, moved.stderr).toBe(0);
+  expect(moved.stdout).toContain(`head ${head} does not equal last output_sha ${reviewed}\n`);
+  expect(moved.stdout.endsWith(
+    `\nnext: 0\nseat: reviewer\nrole: review\nblocked: ${head} needs a pass 0 re-read at ${head}\n`,
+  )).toBe(true);
+  // The same commit inside docs/** is an allowed shape, and the review goes on to the gate.
+  const allowed = authorizeCli({ command: "status", changed: true });
+  expect(allowed.status, allowed.stderr).toBe(0);
+  expect(allowed.stdout.endsWith("\nnext: authorize\nblocked: authorization required\n")).toBe(true);
 });
 
 it("prints both replacement IDs and the accepted shape on authorize success, and the IDs on refusal", () => {

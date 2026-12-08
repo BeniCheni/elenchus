@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { formatStatus } from "../src/format.js";
+import { formatCheck, formatStatus } from "../src/format.js";
 import { checkHeadChanges } from "../src/gate-review.js";
 import type { GhClient } from "../src/gh.js";
 import { loadReview } from "../src/load.js";
-import { buildStatus } from "../src/report.js";
+import { buildCheck, buildStatus } from "../src/report.js";
 import type { Config, SeatRecord } from "../src/types.js";
 import { graphGh } from "./graph.js";
 import { A, B, C, comments, laterRound, nodes, rec, review, roundOne, shapeConfig, url, Z } from "./kickoff-shape.js";
@@ -90,7 +90,7 @@ describe("25-15: status compares the head and names the re-read check asks for",
     };
     const state = await loadReview(gh, "BeniCheni/elenchus", 1, config, { ranges: false });
     const changes = await checkHeadChanges(gh, state);
-    return { changes, next: next(formatStatus(buildStatus(state, changes))) };
+    return { state, changes, check: formatCheck(buildCheck(state)), next: next(formatStatus(buildStatus(state, changes))) };
   }
 
   const gated = shapeConfig({ top: { gate } });
@@ -116,6 +116,19 @@ describe("25-15: status compares the head and names the re-read check asks for",
     const docs = await status(ruled, gated, C, "docs");
     expect(docs.changes).toEqual([{ severity: "notice", rule: "head", message: `${C} allowed shape: only configured paths` }]);
     expect(docs.next).toBe("next: authorize\nblocked: authorization required\n");
+  });
+
+  it("leaves a commit before the ruling to the head rule where a reviewed boundary stands (F6)", async () => {
+    const unruled = roundOne({ p1: ["1"], p2: ["1"], p25: ["1"] });
+    const docs = await status(unruled, gated, C, "docs");
+    expect(docs.state.headPast).toBeNull();
+    expect(docs.check).toBe("ok\n");
+    expect(docs.changes).toEqual([{ severity: "notice", rule: "head", message: `${C} allowed shape: only configured paths` }]);
+    expect(docs.next).toBe(`next: 3\nseat: CEO\nrole: adjudication\nblocked: no valid ruling follows the standing synthesis ${url(5)}\n`);
+    // The same head with no boundary configured is past the last record.
+    const bare = await status(unruled, shapeConfig(), C, "docs");
+    expect(bare.state.headPast).toEqual({ pass: "2.5", output: B, next: "3" });
+    expect(bare.check).toBe(`FAIL head head ${C} is past the last record's output_sha ${B} (pass 2.5) and pass 3 does not write; the commits after it need a re-read\n`);
   });
 
   it("keeps the re-read pass's own blocker, as on the captured replay", async () => {
