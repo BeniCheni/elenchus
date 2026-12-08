@@ -590,6 +590,7 @@ describe.each(shells)("the printed block in $name", (shell) => {
     ["remote.origin.uploadpack reading another repository (25-3)", null],
     ["remote.origin.receivepack writing another repository that has the tag (25-3)", 0],
     ["origin being a fork without the merge commit (25-4)", null],
+    ["origin being a fork that has the tag and not the merge commit (25-4)", null],
     ["a local tag of the same name", null],
     ["an origin that cannot be read", null],
     ["a separate push URL", 0],
@@ -630,6 +631,12 @@ describe.each(shells)("the printed block in $name", (shell) => {
         git(dir, ["clone", "--bare", bare, other]);
         git(checkout, ["remote", "set-url", "origin", other]);
         break;
+      case "origin being a fork that has the tag and not the merge commit (25-4)":
+        // The fetch succeeds here, so only the ancestry check stands between the fork's base and the green commands.
+        git(dir, ["clone", "--bare", bare, other]);
+        git(other, ["update-ref", tag, base]);
+        git(checkout, ["remote", "set-url", "origin", other]);
+        break;
       case "a local tag of the same name": git(checkout, ["update-ref", tag, base]); break;
       case "an origin that cannot be read": git(checkout, ["remote", "set-url", "origin", other]); break;
       case "a separate push URL":
@@ -652,5 +659,7 @@ describe.each(shells)("the printed block in $name", (shell) => {
     const tip = git(bare, ["rev-parse", "refs/heads/replay/main"]).trim();
     if (status === 0) expect(git(checkout, ["rev-parse", "HEAD"]).trim()).toBe(tip);
     else expect(git(checkout, ["rev-parse", "HEAD"]).trim()).not.toBe(tip);
+    // The green commands run only on that base.
+    expect(existsSync(path.join(dir, "npm"))).toBe(status === 0);
   });
 });
