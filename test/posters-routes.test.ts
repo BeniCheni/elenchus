@@ -5,7 +5,7 @@ import { loadReview } from "../src/load.js";
 import { buildCheck, buildStatus } from "../src/report.js";
 import type { Config, SeatRecord } from "../src/types.js";
 import { comment, fenced, graphGh } from "./graph.js";
-import { A, B, nodes, rec, review, roundOne, shapeConfig, shapePasses, url, Z } from "./kickoff-shape.js";
+import { A, B, C, D, nodes, rec, review, roundOne, shapeConfig, shapePasses, url, Z } from "./kickoff-shape.js";
 
 const fails = (check: string) => check.split("\n").filter((line) => line.startsWith("FAIL "));
 
@@ -79,7 +79,7 @@ describe("14: the configuration names, per pass, the logins whose comments count
   });
 });
 
-describe("F8: a per-pass route, and no commits from a read-only seat", () => {
+describe("F8: a per-pass route, and no commits from a pass that does not write", () => {
   const routed = shapeConfig({ passes: (passes) => {
     passes[5]!.route = { runtimes: ["Claude Code"], models: ["claude-opus-5-5"], efforts: ["high", "xhigh"] };
   } });
@@ -128,10 +128,32 @@ describe("F8: a per-pass route, and no commits from a read-only seat", () => {
     const config = shapeConfig();
     const wrote = await review([rec("0", A, A), rec("1", A, A, ["1"]), rec("1.5", A, B)], config);
     expect(wrote.state.passes[2]!.outcome).toMatchObject({ record: { commits: [B] } });
-    expect(wrote.check).toBe(`FAIL commits pass 1.5 ${url(3)} pass 1.5 is a read-only seat and its record lists 1 commit: ${B}\n`);
+    expect(wrote.check).toBe(`FAIL commits pass 1.5 ${url(3)} pass 1.5 does not write (seat_kind read-only) and its record lists 1 commit: ${B}\n`);
     expect((await review([rec("0", A, A), rec("1", A, A, ["1"]), rec("1.5", A, A)], config)).check).toBe("ok\n");
     // The writing seat's own commit is the control.
     expect((await review([rec("0", A, A), rec("1", A, A, ["1"]), rec("1.5", A, A), rec("2", A, B, ["1"])], config)).check).toBe("ok\n");
+  });
+
+  it("fails a pass with no seat whose record lists a commit: the ruling, and passes the ruling that lists none", async () => {
+    const config = shapeConfig();
+    expect(config.passes[5]).toMatchObject({ id: "3", seat_kind: "none" });
+    const wrote = await review([...one, rec("3", B, C, ["1"])], config);
+    expect(wrote.state.passes[5]!.outcome).toMatchObject({ record: { pass: "3", commits: [C] } });
+    expect(wrote.check).toBe(`FAIL commits pass 3 ${url(6)} pass 3 does not write (seat_kind none) and its record lists 1 commit: ${C}\n`);
+    expect((await review([...one, rec("3", B, B, ["1"])], config)).check).toBe("ok\n");
+    // Two commits are both named.
+    const two = await review([...one, rec("3", B, D, ["1"], { commits: [C, D] })], config);
+    expect(fails(two.check)).toContain(
+      `FAIL commits pass 3 ${url(6)} pass 3 does not write (seat_kind none) and its record lists 2 commits: ${C}, ${D}`,
+    );
+  });
+
+  it("leaves a pass with no seat_kind alone: it says nothing about writing", async () => {
+    const unstated = shapeConfig({ passes: (passes) => { Reflect.deleteProperty(passes[5]!, "seat_kind"); } });
+    expect(unstated.passes[5]).toEqual({ id: "3", role: "adjudication", seat: "CEO" });
+    const wrote = await review([...one, rec("3", B, C, ["1"])], unstated);
+    expect(wrote.state.passes[5]!.outcome).toMatchObject({ record: { commits: [C] } });
+    expect(fails(wrote.check)).toEqual([]);
   });
 });
 

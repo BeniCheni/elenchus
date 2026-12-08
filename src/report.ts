@@ -199,7 +199,7 @@ export function buildCheck(state: ReviewState): CheckItem[] {
     }
   }
   checkChain(state, items);
-  checkReadOnlyCommits(state, items);
+  checkNonWritingCommits(state, items);
   checkLaterRejections(state, items);
   checkFindings(state, items);
   checkEveryId(state, items);
@@ -471,11 +471,15 @@ function checkRoutes(state: ReviewState, items: CheckItem[]): void {
   }
 }
 
-/** A seat that only reads adds no commit, so its record lists none. */
-function checkReadOnlyCommits(state: ReviewState, items: CheckItem[]): void {
+/**
+ * Only a writing seat adds commits. A pass whose seat reads, or that has no seat at all, lists
+ * none; a pass with no seat_kind says nothing about writing and is left alone.
+ */
+function checkNonWritingCommits(state: ReviewState, items: CheckItem[]): void {
   for (const pass of state.passes) {
     if (pass.outcome.kind !== "recorded") continue;
-    if (state.config.passes.find(({ id }) => id === pass.id)?.seat_kind !== "read-only") continue;
+    const kind = state.config.passes.find(({ id }) => id === pass.id)?.seat_kind;
+    if (kind !== "read-only" && kind !== "none") continue;
     const commits = pass.outcome.record.commits;
     if (commits.length === 0) continue;
     items.push({
@@ -483,7 +487,7 @@ function checkReadOnlyCommits(state: ReviewState, items: CheckItem[]): void {
       rule: "commits",
       pass: pass.id,
       comment: pass.outcome.commentUrl,
-      message: `pass ${pass.id} is a read-only seat and its record lists ${commits.length} commit${commits.length === 1 ? "" : "s"}: ${commits.join(", ")}`,
+      message: `pass ${pass.id} does not write (seat_kind ${kind}) and its record lists ${commits.length} commit${commits.length === 1 ? "" : "s"}: ${commits.join(", ")}`,
     });
   }
 }
