@@ -1258,6 +1258,13 @@ describe("13: no pull request chooses the configuration its status rests on by c
     });
   });
 
+  it("refuses a named base whose gate context differs from the default branch's only in case, which GitHub does not tell apart", async () => {
+    const { gh } = world({ baseRef: "replay/main", defaultConfig: { gate: { context: "Kickoff/360" } } });
+    expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual({ ...refusal(
+      `the default branch trunk's .elenchus.json at ${defaultTip} posts the gate context Kickoff/360, which GitHub reads as kickoff/360, so a status for base replay/main would satisfy a check trunk requires; give replay/main its own context`,
+    ), baseRef: "replay/main", baseSha: sha });
+  });
+
   it("serves a named base with a notice when the default branch has no configuration, as the replay's main has none", async () => {
     const { gh } = world({ baseRef: "replay/main", defaultBranch: "main", defaultConfig: "absent" });
     expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual({

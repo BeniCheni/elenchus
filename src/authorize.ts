@@ -157,9 +157,10 @@ async function compareContexts(
     throw new Error(`cannot read ${where} to compare gate contexts`, { cause: error });
   }
   const theirs = (value as { gate?: { context?: unknown } } | null)?.gate?.context;
-  if (theirs === context) return {
+  // GitHub reads a status context without regard to case, as readGateStatus does.
+  if (typeof theirs === "string" && theirs.toLowerCase() === context.toLowerCase()) return {
     severity: "fail", rule: "base",
-    message: `${where} posts the gate context ${context} too, so a status for base ${baseRef} would satisfy a check ${defaultBranch} requires; give ${baseRef} its own context`,
+    message: `${where} posts the gate context ${theirs === context ? `${context} too` : `${theirs}, which GitHub reads as ${context}`}, so a status for base ${baseRef} would satisfy a check ${defaultBranch} requires; give ${baseRef} its own context`,
   };
   return {
     severity: "notice", rule: "base",

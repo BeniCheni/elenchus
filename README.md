@@ -114,7 +114,7 @@ operator serves one other base by naming it, as the replay does with `--base rep
 a pull request against any base but the named one is refused. A ruleset matches a status by
 its context alone, so a named base must not post the default branch's: `authorize` reads the
 default branch's `.elenchus.json` at its tip and refuses when its `gate.context` is the named
-base's, and says in a notice which contexts it compared, or that the default branch has none.
+base's, compared without regard to case as GitHub compares contexts, and says in a notice which contexts it compared, or that the default branch has none.
 A ruleset on any other branch that requires the same context is not compared; give each base
 the operator serves a context of its own. The configuration is read at
 that base's tip when `authorize` runs. Its first line, `configuration: base <ref> <sha>`,
