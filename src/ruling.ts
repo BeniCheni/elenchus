@@ -19,9 +19,12 @@ export function checkRuling(state: ReviewState): {
   const findings: CheckItem[] = [];
   const stale: CheckItem[] = [];
   const synthesisId = synthesis.record.pass;
+  // A correction changes the synthesis's words, not what it read: the posting that opened its
+  // round says when it read. The failure still names the standing comment, the correction's.
+  const read = synthesis.history.at(-1) ?? synthesis.posting;
   for (const earlier of state.passes) {
     if (earlier.id === synthesisId) break;
-    if (earlier.outcome.kind === "recorded" && postingOrder(earlier.outcome.posting, synthesis.posting) > 0) {
+    if (earlier.outcome.kind === "recorded" && postingOrder(earlier.outcome.posting, read) > 0) {
       stale.push({
         severity: "fail", rule: "ruling", pass: synthesisId, comment: synthesis.commentUrl,
         message: `pass ${earlier.id} record ${earlier.outcome.commentUrl} was posted after the standing synthesis ${synthesis.commentUrl}; pass ${synthesisId} re-reads`,

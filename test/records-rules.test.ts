@@ -149,6 +149,20 @@ describe("F13: every finding id is followed from the record that first carries i
       );
     });
 
+    it("holds a correction to what its slot read: a copy edit of round one's synthesis owes nothing to an id opened after it", async () => {
+      const first = roundOne({ p1: ["1"], p2: ["1"], p25: ["1"] });
+      const [reply, reread] = laterRound(2, { p2: ["1", "14"], p25: ["1", "14"] }, false);
+      // Comment 6 opens 14 at C. Comment 7 corrects comment 5, the synthesis of B, which never read C.
+      const edit = rec("2.5", B, B, ["1"], { verdict: "copy edit" });
+      const edited = await review([...first, reply!, edit, reread!], every);
+      expect(edited.check).toBe("NOTICE record replacement pass 2.5 comment 7 replaces comment 5 at the same SHAs\n");
+      // The re-read at C did read comment 6, and is held to 14.
+      const dropped = await review([...first, reply!, edit, { ...reread!, findings: [finding("1")] }], every);
+      expect(fails(dropped.check)).toEqual([
+        `FAIL finding-carry pass 2.5 finding 14 ${url(8)} finding 14 from pass 2 record ${url(6)} is missing`,
+      ]);
+    });
+
     it("holds a correction, not the posting it replaced, and names the posting that drops the id", async () => {
       // Round three's pass 2 is posted without 10, then corrected, unmarked, at the same SHAs with it.
       const corrected = [...records.slice(0, 8), { ...records[7]!, reread: undefined, findings: upTo(10).map(finding), verdict: "corrected" }, ...records.slice(8)];

@@ -4,6 +4,7 @@ import { checkHeadChanges } from "../src/gate-review.js";
 import type { GhClient } from "../src/gh.js";
 import { loadReview } from "../src/load.js";
 import { buildCheck, buildStatus } from "../src/report.js";
+import { checkRuling } from "../src/ruling.js";
 import type { Config, SeatRecord } from "../src/types.js";
 import { graphGh } from "./graph.js";
 import { A, B, C, comments, laterRound, nodes, rec, review, roundOne, shapeConfig, url, Z } from "./kickoff-shape.js";
@@ -62,6 +63,34 @@ describe("F7: status names the synthesis while an earlier pass's record stands a
     const current = await review([...one, ...second], config);
     expect(next(current.status)).toBe(
       `next: 3\nseat: CEO\nrole: adjudication\nblocked: no valid ruling follows the standing synthesis ${url(7)}\n`,
+    );
+  });
+
+  it("still names pass 2.5 when the stale synthesis is corrected at its old SHAs, and the ruling only once pass 2.5 re-reads the head", async () => {
+    // Pass 2 re-read to C after the synthesis of B. A copy edit of that synthesis, at B, reads nothing new.
+    const edit = rec("2.5", B, B, ["1"], { verdict: "copy edit" });
+    const stale = await review([...one, second[0]!], config, C);
+    expect(stale.status).toContain(`pass 2.5: recorded, synthesis, seat synthesis, output ${B}, comment ${url(5)}\n`);
+    expect(next(stale.status)).toBe(
+      `next: 2.5\nseat: synthesis\nrole: synthesis\nblocked: pass 2 record ${url(6)} was posted after the standing synthesis ${url(5)}; pass 2.5 re-reads\n`,
+    );
+    const edited = await review([...one, second[0]!, edit], config, C);
+    expect(edited.check).toBe("NOTICE record replacement pass 2.5 comment 7 replaces comment 5 at the same SHAs\n");
+    // The correction is the standing record, so it is the comment named; its round still read B.
+    expect(edited.status).toContain(`pass 2.5: recorded, synthesis, seat synthesis, output ${B}, comment ${url(7)}\n`);
+    expect(next(edited.status)).toBe(
+      `next: 2.5\nseat: synthesis\nrole: synthesis\nblocked: pass 2 record ${url(6)} was posted after the standing synthesis ${url(7)}; pass 2.5 re-reads\n`,
+    );
+    // authorize refuses on the same item, attributed to the correction.
+    expect(checkRuling(edited.state)?.synthesis).toEqual([{
+      severity: "fail", rule: "ruling", pass: "2.5", comment: url(7),
+      message: `pass 2 record ${url(6)} was posted after the standing synthesis ${url(7)}; pass 2.5 re-reads`,
+    }]);
+    const reread = await review([...one, second[0]!, edit, second[1]!], config, C);
+    expect(checkRuling(reread.state)?.synthesis).toEqual([]);
+    expect(reread.status).toContain(`pass 2.5: recorded, synthesis, seat synthesis, output ${C}, comment ${url(8)}\n`);
+    expect(next(reread.status)).toBe(
+      `next: 3\nseat: CEO\nrole: adjudication\nblocked: no valid ruling follows the standing synthesis ${url(8)}\n`,
     );
   });
 });

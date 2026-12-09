@@ -139,7 +139,7 @@ operator reads who posted each pass before allowing the key.
 | `authors` | The record's runtime is a configured vendor, and its commits carry that vendor's identity. |
 | `posted_by` | The record's `posted_by` is the comment's author. |
 | `retries` | A rejected record goes back to its seat, and is escalated to a person past `retry_cap` failed attempts; a record's `retries` matches the failures its comments show. |
-| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. The standing synthesis or ruling and every record in its replacement chain, the original included, are one round. With `finding_flow.carry_every_id`, every record of a carrying pass and of the ruling, earlier rounds included, also repeats every ID in every record posted before it, whichever pass first carried it and whichever round it was; a record a correction replaced is left out, and the correction is held in its place. |
+| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. The standing synthesis or ruling and every record in its replacement chain, the original included, are one round. With `finding_flow.carry_every_id`, every record of a carrying pass and of the ruling, earlier rounds included, also repeats every ID in every record posted before it, whichever pass first carried it and whichever round it was; a record a correction replaced is left out, and the correction is held in its place, to the IDs posted before the record that opened its round. |
 | `coverage` | For passes marked `coverage`, the record accounts for every path in the diff. Named reviewed paths must match the manifest without gaps or overlap. A record that reports no coverage is UNVERIFIED under `true` and fails under `"required"`. |
 | `head` | Commits after the last review fall within the configured allowed set or need a re-read. With no reviewed boundary to judge them, a head past the last record's output fails when the next pass does not write. |
 | `ci` | When the head has moved past the reviewed boundary, each configured check is successful at that head and comes from its required App when pinned. |
@@ -157,6 +157,8 @@ review to the ruling pass when the ruling is missing, stale or leaves findings u
 Only `authorize` checks whether the gate meets its configuration requirements.
 A standing synthesis is stale once an earlier pass posts a record after it: `status` then
 names the synthesis pass, and `authorize` refuses until the synthesis and the ruling re-read.
+A correction of the synthesis at its old SHAs does not make it current: it is the comment the
+line names, and its round is still as old as the record that opened it.
 `status` classifies the commits after the reviewed boundary as `check` does. When they need
 a re-read, or the head is past the last record with no boundary to judge it, `status` names
 that pass unless an earlier step is still open.

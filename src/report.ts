@@ -422,7 +422,8 @@ function checkCarriedFindings(
 /**
  * Follows each finding id from the record that first carries it into every later carrying and
  * ruling record, earlier rounds included: each posting of those passes is held to the ids posted
- * before it. A posting a correction replaced is not held; the correction stands in for it.
+ * before it. A posting a correction replaced is not held; the correction stands in for it, and
+ * is held to what was posted before the posting that opened its slot, which is what it read.
  */
 function checkEveryId(state: ReviewState, items: CheckItem[]): void {
   const flow = state.config.finding_flow;
@@ -433,12 +434,18 @@ function checkEveryId(state: ReviewState, items: CheckItem[]): void {
   const replaced = new Set(sources.flatMap(({ replaces }) => replaces === undefined ? [] : [replaces]));
   const holders = new Set([...flow.carries, ...(flow.ruling === undefined ? [] : [flow.ruling])]);
   const carriers = sources.filter(({ id, record }) => holders.has(record.pass) && !replaced.has(id));
+  const byId = new Map(sources.map((posting) => [posting.id, posting]));
+  const slotOf = (posting: RecordedPosting): RecordedPosting => {
+    const prior = posting.replaces === undefined ? undefined : byId.get(posting.replaces);
+    return prior ? slotOf(prior) : posting;
+  };
   // An older rule may already name the id on the same record; it is reported once.
   const reported = new Set(items.filter(({ rule }) => rule === "finding-carry").map(({ comment, finding }) => `${comment}\n${finding}`));
   for (const carrier of carriers) {
     const have = new Set(carrier.record.findings.map(({ id }) => id));
+    const read = slotOf(carrier);
     for (const source of sources) {
-      if (postingOrder(source, carrier) >= 0) break;
+      if (postingOrder(source, read) >= 0) break;
       for (const { id } of source.record.findings) {
         if (have.has(id) || reported.has(`${carrier.commentUrl}\n${id}`)) continue;
         have.add(id);
