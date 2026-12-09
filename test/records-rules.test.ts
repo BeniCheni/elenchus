@@ -6,7 +6,7 @@ import { buildCheck } from "../src/report.js";
 import type { SeatRecord } from "../src/types.js";
 import { exampleConfig, graphGh, kickoffConfig } from "./graph.js";
 import {
-  A, B, C, comments, finding, laterRound, nodes, rec, review, roundOne, shapeConfig, url,
+  A, B, C, Z, comments, finding, laterRound, nodes, rec, review, roundOne, shapeConfig, url,
   type LaterRound, type RoundOne,
 } from "./kickoff-shape.js";
 
@@ -203,6 +203,27 @@ describe("F2: a correction can replace a re-read at the same SHAs", () => {
       `FAIL schema pass 2 ${url(8)} a repeat after a later pass has recorded must be marked as a re-read`,
       `FAIL route pass 2 ${url(6)} model requested claude-fable-5-2 observed claude-opus-5-5`,
     ]);
+  });
+
+  it("refuses it by comment order when pass 2.5's re-read was posted in the same second as the re-read it follows", async () => {
+    const reread = rec("2.5", C, C, ["1"], { reread: true });
+    const check = async (sameSecond: boolean, records: SeatRecord[]) => {
+      const postings = comments(records);
+      // Comment 7 takes comment 6's timestamp: only their ids say which was posted first.
+      if (sameSecond) postings[6]!.created_at = postings[5]!.created_at;
+      const state = await loadReview(graphGh({ head: C, baseSha: Z, baseRef: "main", nodes, comments: postings }), "BeniCheni/elenchus", 1, config);
+      return { stamps: postings.slice(5).map(({ id, created_at }) => `${id} ${created_at.slice(17, 19)}`), fails: fails(formatCheck(buildCheck(state))) };
+    };
+    const refused = [
+      `FAIL schema pass 2 ${url(8)} a repeat after a later pass has recorded must be marked as a re-read`,
+      `FAIL route pass 2 ${url(6)} model requested claude-fable-5-2 observed claude-opus-5-5`,
+    ];
+    const tied = await check(true, [...one, wrongModel, reread, corrected]);
+    expect(tied.stamps).toEqual(["6 05", "7 05", "8 07"]);
+    expect(tied.fails).toEqual(refused);
+    // The same three comments a second apart are refused alike, and with no later pass the correction stands.
+    expect(await check(false, [...one, wrongModel, reread, corrected])).toEqual({ stamps: ["6 05", "7 06", "8 07"], fails: refused });
+    expect((await check(false, [...one, wrongModel, corrected])).fails).toEqual([]);
   });
 
   it("still refuses a first-round correction after a later pass, and a marked repeat at the same SHAs", async () => {
