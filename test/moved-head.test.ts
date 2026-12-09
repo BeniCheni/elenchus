@@ -7,7 +7,7 @@ import { buildCheck, buildStatus } from "../src/report.js";
 import { checkRuling } from "../src/ruling.js";
 import type { Config, SeatRecord } from "../src/types.js";
 import { graphGh } from "./graph.js";
-import { A, B, C, comments, laterRound, nodes, rec, review, roundOne, shapeConfig, url, Z } from "./kickoff-shape.js";
+import { A, B, C, D, comments, laterRound, nodes, rec, review, roundOne, shapeConfig, url, Z } from "./kickoff-shape.js";
 
 const fails = (check: string) => check.split("\n").filter((line) => line.startsWith("FAIL "));
 const next = (status: string) => status.slice(status.indexOf("\nnext: ") + 1);
@@ -41,8 +41,13 @@ describe("F6: check reports a head past the last record when the next pass does 
 
   it("says so with the head two commits past every record, where status named the ruling and check printed ok", async () => {
     const one = roundOne({ p1: ["1"], p2: ["1"], p25: ["1"] });
-    const pushed = await review(one, config, C);
-    const message = `head ${C} is past the last record's output_sha ${B} (pass 2.5) and pass 3 does not write; the commits after it need a re-read`;
+    const pushed = await review(one, config, D);
+    // Every record ends at B, and the head is D: C and D are the two commits no record covers.
+    expect(one.map(({ output_sha }) => output_sha).at(-1)).toBe(B);
+    const range = await pushed.gh.get(`/repos/BeniCheni/elenchus/compare/${B}...${D}`) as { total_commits: number; commits: { sha: string }[] };
+    expect(range.total_commits).toBe(2);
+    expect(range.commits.map(({ sha }) => sha).sort()).toEqual([C, D]);
+    const message = `head ${D} is past the last record's output_sha ${B} (pass 2.5) and pass 3 does not write; the commits after it need a re-read`;
     expect(pushed.check).toBe(`FAIL head ${message}\n`);
     expect(pushed.status).toContain("pass 3: not recorded, adjudication, seat CEO\n");
     expect(next(pushed.status)).toBe(`next: 2.5\nseat: synthesis\nrole: synthesis\nblocked: ${message}\n`);
