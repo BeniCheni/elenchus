@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { authorize } from "./authorize.js";
 import { parseConfig } from "./config.js";
-import { formatCheck, formatStatus } from "./format.js";
+import { formatCheck, formatError, formatStatus } from "./format.js";
 import { checkHead, checkHeadChanges } from "./gate-review.js";
 import { buildHandoff } from "./handoff.js";
 import { cliGh, recordingGh } from "./gh.js";
@@ -198,6 +198,6 @@ async function main(argv: string[]): Promise<void> {
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  console.error(formatError(error));
   process.exitCode = 2;
 });

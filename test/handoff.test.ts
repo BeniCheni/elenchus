@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { formatError } from "../src/format.js";
 import { buildHandoff, changelogSubject } from "../src/handoff.js";
 import type { GhClient } from "../src/gh.js";
 import type { GhComment, SeatRecord } from "../src/types.js";
@@ -108,7 +109,7 @@ describe("handoff", () => {
       'test -z "$tag_refs"',
     ]);
     expect(block).toContain([
-      `tag_object=$(gh api --method POST 'repos/BeniCheni/elenchus/git/tags' -f 'tag=v0.5.5' -f 'message=${mergeSubject}' -f "object=$merge_commit" -f type=commit --jq .sha)`,
+      `tag_object=$(gh api --method POST 'repos/BeniCheni/elenchus/git/tags' -f 'tag=v0.5.5' -f 'message=${mergeSubject}' -f "object=$merge_commit" -f type=commit --jq '.sha // empty')`,
       'test -n "$tag_object"',
       `gh api --method POST 'repos/BeniCheni/elenchus/git/refs' -f 'ref=refs/tags/v0.5.5' -f "sha=$tag_object" --silent`,
       "git fetch origin '+refs/heads/replay/main:refs/remotes/origin/replay/main' 'refs/tags/v0.5.5:refs/tags/v0.5.5'",
@@ -128,6 +129,13 @@ describe("handoff", () => {
   ] as const)("refuses %s at print time", async (_scenario, tagRefs, message) => {
     const client = gh({ headVersion: "2", baseVersion: "1", tagRefs: tagRefs instanceof Error ? tagRefs : [...tagRefs] });
     await expect(buildHandoff(client, "BeniCheni/elenchus", 1, kickoffConfig(), "Release")).rejects.toThrow(message);
+  });
+
+  it.each(["gh: Forbidden (HTTP 403)", "gh: Not Found (HTTP 404)"])("shows the operator the read's own error, %s, under the refusal", async (cause) => {
+    const client = gh({ headVersion: "2", baseVersion: "1", tagRefs: new Error(cause) });
+    const error = await buildHandoff(client, "BeniCheni/elenchus", 1, kickoffConfig(), "Release").catch((thrown: unknown) => thrown);
+    expect(formatError(error)).toBe(`handoff cannot establish whether tag v2 can be created\ncaused by: ${cause}`);
+    expect(formatError(new Error("plain"))).toBe("plain");
   });
 
   it.each([[{ message: "Not Found" }], [[{ name: "v2" }]], [null]])("refuses an answer that is not a list of refs: %j", async (answer) => {
@@ -432,16 +440,18 @@ if (args[0] === "pr" && args[1] === "merge") {
     const start = "refs/tags/" + decodeURIComponent(read[1]);
     const refs = origin(["for-each-ref", "--format=%(refname)", "refs/tags"]).split("\n").filter((ref) => ref.startsWith(start));
     process.stdout.write(execFileSync(env.REAL_JQ, ["-r", args[4]], { encoding: "utf8", input: JSON.stringify(refs.map((ref) => ({ ref }))) }));
-  } else if (shaped(["api", "--method", "POST", repo + "/git/tags", "-f", null, "-f", null, "-f", null, "-f", "type=commit", "--jq", ".sha"]) &&
+  } else if (shaped(["api", "--method", "POST", repo + "/git/tags", "-f", null, "-f", null, "-f", null, "-f", "type=commit", "--jq", null]) &&
       args[5].startsWith("tag=") && args[7].startsWith("message=") && args[9].startsWith("object=")) {
     const object = args[9].slice("object=".length);
     let type = "";
     try { type = origin(["cat-file", "-t", object]); } catch { /* not in the repository */ }
     if (type !== "commit") refuse("gh: Validation Failed (HTTP 422)");
-    process.stdout.write(origin(["mktag"], [
+    // The response goes through the block's own --jq, as gh applies it; NO_SHA answers without a sha.
+    const created = env.NO_SHA !== "0" ? {} : { sha: origin(["mktag"], [
       "object " + object, "type commit", "tag " + args[5].slice("tag=".length),
       "tagger Operator <operator@example.com> 0 +0000", "", args[7].slice("message=".length), "",
-    ].join("\n")) + "\n");
+    ].join("\n")) };
+    process.stdout.write(execFileSync(env.REAL_JQ, ["-r", args[13]], { encoding: "utf8", input: JSON.stringify(created) }));
   } else if (shaped(["api", "--method", "POST", repo + "/git/refs", "-f", null, "-f", null, "--silent"]) &&
       args[5].startsWith("ref=refs/tags/") && args[7].startsWith("sha=")) {
     try {
@@ -493,10 +503,13 @@ function blockCheckout() {
     GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
   };
   /** Runs the block as a paste would, and returns the shell's exit status. */
-  const run = (block: string, shell: typeof shells[number], world: { failMerge?: boolean; queued?: boolean; failRead?: boolean } = {}) =>
+  const run = (block: string, shell: typeof shells[number], world: { failMerge?: boolean; queued?: boolean; failRead?: boolean; noSha?: boolean } = {}) =>
     spawnSync(shell.path!, [...shell.flags, "-c", block], {
       cwd: checkout, stdio: "pipe", encoding: "utf8",
-      env: { ...env, FAIL_MERGE: world.failMerge ? "1" : "0", QUEUED: world.queued ? "1" : "0", FAIL_READ: world.failRead ? "1" : "0" },
+      env: {
+        ...env, FAIL_MERGE: world.failMerge ? "1" : "0", QUEUED: world.queued ? "1" : "0", FAIL_READ: world.failRead ? "1" : "0",
+        NO_SHA: world.noSha ? "1" : "0",
+      },
     }).status;
   const read = (file: string) => readFileSync(path.join(dir, file), "utf8");
   const merged = () => existsSync(path.join(dir, "merge-calls"));
@@ -544,7 +557,7 @@ describe.each(shells)("the printed block in $name", (shell) => {
     expect(apiCalls().slice(2)).toEqual([
       tagRead,
       ["--method", "POST", "repos/BeniCheni/elenchus/git/tags", "-f", "tag=v0.5.5", "-f", `message=v0.5.5 — ${subject}`,
-        "-f", `object=${squash}`, "-f", "type=commit", "--jq", ".sha"],
+        "-f", `object=${squash}`, "-f", "type=commit", "--jq", ".sha // empty"],
       ["--method", "POST", "repos/BeniCheni/elenchus/git/refs", "-f", "ref=refs/tags/v0.5.5", "-f", `sha=${tagObject}`, "--silent"],
     ]);
     expect(read("git").split("\n").slice(2)).toEqual([
@@ -578,6 +591,16 @@ describe.each(shells)("the printed block in $name", (shell) => {
     expect(apiCalls()).toHaveLength(scenario.startsWith("a tag name") ? 0 : 1);
     expect(read("git").trimEnd().split("\n")).toEqual([expect.stringMatching(/^check-ref-format refs\/tags\//)]);
     expect(git(bare, ["for-each-ref"])).toBe(before);
+  });
+
+  test("stops before the ref's POST when the tag's POST answers without a sha", async () => {
+    const { run, merged, repositoryTag, apiCalls, read } = blockCheckout();
+    const block = await releaseReview();
+    expect(run(block, shell, { noSha: true })).not.toBe(0);
+    expect(merged()).toBe(true);
+    expect(repositoryTag()).toBeNull();
+    expect(apiCalls().map((call) => call[2] ?? call[0])).toEqual(["--jq", "repos/BeniCheni/elenchus/git/tags"]);
+    expect(read("git")).toBe("check-ref-format refs/tags/v0.5.5\n");
   });
 
   test("goes on past a longer tag that only starts with the same name", async () => {

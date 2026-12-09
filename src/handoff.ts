@@ -219,7 +219,7 @@ async function renderBlock(
     merge,
     `merge_commit=$(gh pr view ${shellQuote(String(pr))} --repo ${shellQuote(repo)} --json mergeCommit --jq '.mergeCommit.oid // empty')`,
     'test -n "$merge_commit"',
-    `tag_object=$(gh api --method POST ${shellQuote(`repos/${repo}/git/tags`)} -f ${shellQuote(`tag=${tag}`)} -f ${shellQuote(`message=${tagMessage}`)} -f "object=$merge_commit" -f type=commit --jq .sha)`,
+    `tag_object=$(gh api --method POST ${shellQuote(`repos/${repo}/git/tags`)} -f ${shellQuote(`tag=${tag}`)} -f ${shellQuote(`message=${tagMessage}`)} -f "object=$merge_commit" -f type=commit --jq '.sha // empty')`,
     'test -n "$tag_object"',
     `gh api --method POST ${shellQuote(`repos/${repo}/git/refs`)} -f ${shellQuote(`ref=${tagRef}`)} -f "sha=$tag_object" --silent`,
     `git fetch origin ${shellQuote(`+refs/heads/${baseRef}:${tracking}`)} ${shellQuote(`${tagRef}:${tagRef}`)}`,
