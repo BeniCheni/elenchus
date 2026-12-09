@@ -238,9 +238,10 @@ A pass can carry three more fields:
   every seat posts through one account this changes nothing. It is the hook for a machine
   account: once seats post as one login and the maintainer as another, the ruling pass names
   the maintainer's, and no seat can post a ruling. Without it, any login in the top-level list
-  may post any pass, the ruling included.
-- `route` holds the pass's record to `runtimes`, `models` and `efforts`, each a list and each
-  optional. The record's runtime, requested model and requested effort must be listed. The
+  may post any pass, the ruling included. Neither list may hold a blank entry, and a comment
+  whose poster GitHub does not name carries no record.
+- `route` holds the pass's record to `runtimes`, `models` and `efforts`, each a list with no
+  blank entry and each optional. The record's runtime, requested model and requested effort must be listed. The
   vendor table still decides whether what was observed counts as what was requested. Without
   it, a pass may run under any configured runtime and request any model or effort its vendor
   table lists.

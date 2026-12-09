@@ -40,6 +40,7 @@ export function parseConfig(value: unknown): Config {
   if (!Array.isArray(raw.record_authors) || raw.record_authors.some((login) => typeof login !== "string")) {
     throw new Error("config.record_authors must list the GitHub logins whose comments may carry records");
   }
+  refuseBlank(raw.record_authors as string[], "config.record_authors", "login");
   if (!raw.vendors || typeof raw.vendors !== "object") throw new Error("config.vendors is missing");
   const vendors = Object.fromEntries(Object.entries(object(raw.vendors, "config.vendors"))
     .map(([name, entry]) => [name, parseVendor(name, entry, unknownKeys)]));
@@ -74,7 +75,13 @@ function parseRoute(value: unknown, label: string, unknownKeys: string[]): PassR
 function namedList(value: unknown, label: string, item: string): string[] {
   const list = stringList(value, label);
   if (list.length === 0) throw new Error(`${label} must name at least one ${item}`);
+  refuseBlank(list, label, item);
   return list;
+}
+
+/** An entry of nothing but spaces names no login and no value; it could only ever match an account GitHub did not name. */
+function refuseBlank(list: string[], label: string, item: string): void {
+  if (list.some((entry) => entry.trim() === "")) throw new Error(`${label} must not name a blank ${item}`);
 }
 
 function parseFindingFlow(value: unknown, passIds: string[], unknownKeys: string[]): FindingFlow {

@@ -148,7 +148,9 @@ function parseAttempts(
   for (const comment of ordered) {
     const login = comment.user?.login ?? "";
     const body = comment.body ?? "";
-    if (!posters.has(login)) {
+    // A comment whose poster GitHub does not name has the login "", which is no one's: it is
+    // ignored here, before any list is asked whether it holds that login.
+    if (login === "" || !posters.has(login)) {
       if (hasJsonFence(body)) ignore(comment, login);
       continue;
     }
