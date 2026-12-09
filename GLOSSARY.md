@@ -61,9 +61,10 @@ separation is a review practice, not a configuration setting.
 
 **Route**:
 The runtime, model and effort chosen for a **seat**, with who recommended and who confirmed it. A
-record carries what was requested and what was observed, with the observation's source when
-given; in v1.2 the source is required when the observed value is null. A record may name the
-next route.
+record carries what was requested and what was observed, with the observation's source. The v1.2
+schema requires the source when the observed value is null and lets it be left out otherwise;
+`check` fails an observed value with no source, or with the source `"not reported"`. A record may
+name the next route.
 
 **Lead**:
 The seat that writes the **briefs** and the **synthesis**.

@@ -49,7 +49,9 @@ A **seat record** is the last fenced `json` block of a pull-request comment, val
 [`schema/seat-record-1.2.json`](schema/seat-record-1.2.json) when it declares
 `schema_version: "1.2"`. Records without that field use the preserved
 [`v1.1 schema`](schema/seat-record-1.1.json). Model and effort each carry what
-was requested and what was observed, with the observation's source when given; an observed value the seat
+was requested and what was observed, with the observation's source. The v1.2 schema itself asks
+for the source only beside a `null` observation; `check` asks it of every observation, and fails
+a value that names none. An observed value the seat
 cannot see is `null` with the source `"not reported"`, never a copy of the request.
 
 ```json
@@ -74,8 +76,10 @@ cannot see is `null` with the source `"not reported"`, never a copy of the reque
 }
 ```
 
-Only comments by the logins in `record_authors` can carry records, and a pass that names its
-own `record_authors` takes its record only from those logins. `check` reports an ignored
+A comment carries a pass's record only when its poster may post that pass: a pass that names
+its own `record_authors` takes its record only from those logins, and every other pass falls
+back to the top-level `record_authors`. A login that only one pass names can post that pass and
+no other. `check` reports an ignored
 comment from another account when it contains a JSON fence, and names the pass when the
 account may post other passes.
 
