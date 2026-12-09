@@ -29,7 +29,7 @@ const path = require("path");
 const apiPath = process.argv[process.argv.length - 1];
 const file = path.join(process.env.FIXTURE_DIR, encodeURIComponent(apiPath) + ".json");
 if (!fs.existsSync(file)) {
-  process.stderr.write("Not Found\\n");
+  process.stderr.write("gh: Not Found (HTTP 404)\\n");
   process.exit(1);
 }
 const fixture = fs.readFileSync(file, "utf8");

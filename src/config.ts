@@ -266,6 +266,16 @@ function stringMap(value: unknown, label: string): Record<string, string[]> {
     .map(([key, entry]) => [key, stringList(entry, `${label}.${key}`)]));
 }
 
+/**
+ * The gate context a configuration file names, held to what parseConfig asks of it; undefined
+ * when the file configures no gate. For a reader that wants that one field of another branch's file.
+ */
+export function gateContext(value: unknown): string | undefined {
+  const raw = object(value, "config");
+  if (raw.gate === undefined) return undefined;
+  return nonemptyString(object(raw.gate, "config.gate").context, "config.gate.context");
+}
+
 export function vendorForRuntime(config: Config, runtime: string): { name: string; vendor: VendorConfig } | null {
   for (const [name, vendor] of Object.entries(config.vendors)) {
     if (vendor.runtimes.includes(runtime)) return { name, vendor };

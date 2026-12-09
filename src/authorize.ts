@@ -1,6 +1,7 @@
 import { AppStatusClient } from "./app-status.js";
 import { checkHead } from "./gate-review.js";
-import type { GhClient } from "./gh.js";
+import { httpStatus, type GhClient } from "./gh.js";
+import { gateContext } from "./config.js";
 import { loadReview, UnservedBaseError } from "./load.js";
 import { buildCheck } from "./report.js";
 import { checkRuling } from "./ruling.js";
@@ -142,29 +143,30 @@ async function compareContexts(
   try {
     file = await gh.get(`/repos/${repo}/contents/.elenchus.json?ref=${encodeURIComponent(sha)}`) as GhContent;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!message.includes("Not Found")) throw new Error(`cannot read ${where} to compare gate contexts`, { cause: error });
+    // Only GitHub's 404 says the file is not there. Any other failure leaves the question open.
+    if (httpStatus(error) !== 404) throw new Error(`cannot read ${where} to compare gate contexts`, { cause: error });
     return {
       severity: "notice", rule: "base",
       message: `the default branch ${defaultBranch} has no .elenchus.json at ${sha}, so no gate context was compared with ${context}`,
     };
   }
-  let value: unknown;
+  // A file with no gate has no context to compare. A gate that is there and cannot be read as
+  // one is not that: it stops the comparison, as it would stop authorize on that branch.
+  let theirs: string | undefined;
   try {
     if (!file.content) throw new Error("GitHub returned no content");
-    value = JSON.parse(Buffer.from(file.content, "base64").toString("utf8")) as unknown;
+    theirs = gateContext(JSON.parse(Buffer.from(file.content, "base64").toString("utf8")) as unknown);
   } catch (error) {
     throw new Error(`cannot read ${where} to compare gate contexts`, { cause: error });
   }
-  const theirs = (value as { gate?: { context?: unknown } } | null)?.gate?.context;
   // GitHub reads a status context without regard to case, as readGateStatus does.
-  if (typeof theirs === "string" && theirs.toLowerCase() === context.toLowerCase()) return {
+  if (theirs !== undefined && theirs.toLowerCase() === context.toLowerCase()) return {
     severity: "fail", rule: "base",
     message: `${where} posts the gate context ${theirs === context ? `${context} too` : `${theirs}, which GitHub reads as ${context}`}, so a status for base ${baseRef} would satisfy a check ${defaultBranch} requires; give ${baseRef} its own context`,
   };
   return {
     severity: "notice", rule: "base",
-    message: typeof theirs === "string"
+    message: theirs !== undefined
       ? `gate context ${context} differs from ${theirs}, which ${where} posts`
       : `${where} names no gate context, so none was compared with ${context}`,
   };

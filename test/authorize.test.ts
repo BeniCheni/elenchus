@@ -1283,6 +1283,42 @@ describe("13: no pull request chooses the configuration its status rests on by c
     );
   });
 
+  it.each([
+    [{ gate: { context: 17 } }, "config.gate.context must be a string"],
+    [{ gate: { context: "" } }, "config.gate.context must be a string"],
+    [{ gate: "kickoff/360" }, "config.gate must be an object"],
+  ])("stops on a default-branch gate it cannot read as one, %j, where a file with no gate is a notice", async (defaultConfig, cause) => {
+    const { gh } = world({ baseRef: "replay/main", defaultConfig });
+    const error = await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
+    expect(formatError(error)).toBe(
+      `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts\ncaused by: ${cause}`,
+    );
+    // The control: the same file without its gate has no context to compare, and the base is served.
+    const { gate: _, ...rest } = { passes: [], ...defaultConfig };
+    expect(await authorize(world({ baseRef: "replay/main", defaultConfig: rest }).gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject({
+      ok: true, posted: false, items: [{
+        severity: "notice", rule: "base",
+        message: `the default branch trunk's .elenchus.json at ${defaultTip} names no gate context, so none was compared with kickoff/360`,
+      }],
+    });
+  });
+
+  it("reads a missing default-branch file from GitHub's 404 alone, whatever words come with it", async () => {
+    const read = (failure: string) => authorize(
+      world({ baseRef: "replay/main", defaultConfig: new Error(failure) }).gh, repo, 1, { dryRun: true, base: "replay/main" },
+    );
+    expect(await read("gh: Introuvable (HTTP 404)")).toMatchObject({ ok: true, items: [{
+      severity: "notice", rule: "base",
+      message: `the default branch trunk has no .elenchus.json at ${defaultTip}, so no gate context was compared with kickoff/360`,
+    }] });
+    // The words "Not Found" under another status, or under none, do not say the file is absent.
+    for (const failure of ["gh: Not Found (HTTP 502)", "Not Found"]) {
+      expect(formatError(await read(failure).catch((thrown: unknown) => thrown))).toBe(
+        `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts\ncaused by: ${failure}`,
+      );
+    }
+  });
+
   it("refuses when GitHub names no default branch", async () => {
     const { gh } = world({ defaultBranch: "" });
     await expect(authorize(gh, repo, 1, { dryRun: true })).rejects.toThrow("GitHub returned no default branch for owner/repo");
