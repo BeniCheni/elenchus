@@ -138,7 +138,13 @@ describe("F8: a per-pass route, and no commits from a pass that does not write",
   });
 
   it("leaves a pass with no route to the vendor table alone", async () => {
-    expect((await review([...one, rec("3", B, B, ["1"])], shapeConfig())).check).toBe("ok\n");
+    // The request that pass 3's route refuses above stands here, where pass 3 names no route.
+    const plain = await review([...one, rec("3", B, B, ["1"])], shapeConfig());
+    expect(plain.check).toBe("ok\n");
+    expect(plain.state.passes[5]!.outcome).toMatchObject({
+      kind: "recorded", commentUrl: url(6), record: { pass: "3", runtime: "Claude Code", model: { requested: "claude-fable-5-2" } },
+    });
+    expect(plain.status).toContain(`pass 3: recorded, adjudication, seat CEO, output ${B}, comment ${url(6)}\n`);
   });
 
   it.each([
