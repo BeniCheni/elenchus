@@ -419,25 +419,31 @@ function checkCarriedFindings(
   }
 }
 
-/** Follows each finding id from the record that first carries it into every later carrying and ruling record. */
+/**
+ * Follows each finding id from the record that first carries it into every later carrying and
+ * ruling record, earlier rounds included: each posting of those passes is held to the ids posted
+ * before it. A posting a correction replaced is not held; the correction stands in for it.
+ */
 function checkEveryId(state: ReviewState, items: CheckItem[]): void {
   const flow = state.config.finding_flow;
   if (!flow?.carry_every_id) return;
   const sources = state.passes
     .flatMap(({ outcome }) => outcome.kind === "recorded" ? outcome.postings : [])
     .sort(postingOrder);
-  const reported = new Set(items.filter(({ rule }) => rule === "finding-carry").map(({ pass, finding }) => `${pass}\n${finding}`));
-  for (const pass of [...flow.carries, ...(flow.ruling === undefined ? [] : [flow.ruling])]) {
-    const carrier = recorded(state, pass)?.outcome;
-    if (carrier?.kind !== "recorded") continue;
+  const replaced = new Set(sources.flatMap(({ replaces }) => replaces === undefined ? [] : [replaces]));
+  const holders = new Set([...flow.carries, ...(flow.ruling === undefined ? [] : [flow.ruling])]);
+  const carriers = sources.filter(({ id, record }) => holders.has(record.pass) && !replaced.has(id));
+  // An older rule may already name the id on the same record; it is reported once.
+  const reported = new Set(items.filter(({ rule }) => rule === "finding-carry").map(({ comment, finding }) => `${comment}\n${finding}`));
+  for (const carrier of carriers) {
     const have = new Set(carrier.record.findings.map(({ id }) => id));
     for (const source of sources) {
-      if (postingOrder(source, carrier.posting) >= 0) break;
+      if (postingOrder(source, carrier) >= 0) break;
       for (const { id } of source.record.findings) {
-        if (have.has(id) || reported.has(`${pass}\n${id}`)) continue;
+        if (have.has(id) || reported.has(`${carrier.commentUrl}\n${id}`)) continue;
         have.add(id);
         items.push({
-          severity: "fail", rule: "finding-carry", pass, finding: id, comment: carrier.commentUrl,
+          severity: "fail", rule: "finding-carry", pass: carrier.record.pass, finding: id, comment: carrier.commentUrl,
           message: `finding ${id} from pass ${source.record.pass} record ${source.commentUrl} is missing`,
         });
       }

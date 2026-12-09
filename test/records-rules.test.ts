@@ -35,7 +35,7 @@ describe("F13: every finding id is followed from the record that first carries i
       missing: [["2.5", "13", 5, "2", 4], ["3", "13", 6, "2", 4]] },
     { name: "G3 pass 2 opens 13, and every later record of both rounds drops it",
       one: { p1: ["1"], p2: ["1", "13"], p25: ["1"] }, two: { p2: ["1"], p25: ["1"], p3: ["1"] },
-      missing: [["2", "13", 6, "2", 4], ["2.5", "13", 7, "2", 4], ["3", "13", 8, "2", 4]] },
+      missing: [["2.5", "13", 5, "2", 4], ["2", "13", 6, "2", 4], ["2.5", "13", 7, "2", 4], ["3", "13", 8, "2", 4]] },
     { name: "G4 round two's pass 2 opens 14, and the pass 2.5 re-read and pass 3 drop it",
       one: { p1: ["1"], p2: ["1"], p25: ["1"] }, two: { p2: ["1", "14"], p25: ["1"], p3: ["1"] },
       missing: [["2.5", "14", 7, "2", 6], ["3", "14", 8, "2", 6]] },
@@ -115,6 +115,47 @@ describe("F13: every finding id is followed from the record that first carries i
     expect(fails((await review(without, every)).check)).toEqual(["8", "9", "10", "11"].map((id) =>
       `FAIL finding-carry pass 2 finding ${id} ${url(10)} finding ${id} from pass 2.5 record ${url(5)} is missing`,
     ));
+  });
+
+  describe("holds every posting of a carrying pass and of the ruling, not only the standing one", () => {
+    // Kickoff PR 442's ids as its records carry them: pass 2.5 opens 8 and 9 in round one, 10 in
+    // round two and 11 in round three; every later pass 2, pass 2.5 and ruling record keeps them.
+    const upTo = (n: number) => Array.from({ length: n }, (_, index) => String(index + 1));
+    const records = [
+      ...roundOne({ p1: upTo(7), p2: upTo(7), p25: upTo(9) }),
+      ...laterRound(2, { p2: upTo(9), p25: upTo(10) }, false),
+      ...laterRound(3, { p2: upTo(10), p25: upTo(11) }, false),
+      ...laterRound(4, { p2: upTo(11), p25: upTo(11), p3: upTo(11) }, false),
+    ];
+    const dropping = (at: number, ...ids: string[]) => records.map((record, index) => index === at - 1
+      ? { ...record, findings: record.findings.filter(({ id }) => !ids.includes(id)) } : record);
+    const line = (pass: string, id: string, at: number, source: number) =>
+      `FAIL finding-carry pass ${pass} finding ${id} ${url(at)} finding ${id} from pass 2.5 record ${url(source)} is missing`;
+
+    it("passes the review as its records carry the ids", async () => {
+      const passing = await review(records, every);
+      expect(passing.state.passes.find(({ id }) => id === "2")!.outcome).toMatchObject({ postings: [{ id: 4 }, { id: 6 }, { id: 8 }, { id: 10 }] });
+      expect(fails(passing.check)).toEqual([]);
+    });
+
+    it.each([
+      { name: "round three's pass 2 drops 10, which round two's pass 2.5 opened", at: 8, ids: ["10"], missing: [["2", "10", 8, 7]] },
+      { name: "round three's pass 2.5 drops 10", at: 9, ids: ["10"], missing: [["2.5", "10", 9, 7]] },
+      { name: "round two's pass 2.5 drops 8", at: 7, ids: ["8"], missing: [["2.5", "8", 7, 5]] },
+      { name: "round two's pass 2 drops 8 and 9", at: 6, ids: ["8", "9"], missing: [["2", "8", 6, 5], ["2", "9", 6, 5]] },
+    ] as const)("fails where $name, naming that record and the one that first carried the id", async ({ at, ids, missing }) => {
+      expect(fails((await review(dropping(at, ...ids), every)).check)).toEqual(
+        missing.map(([pass, id, where, source]) => line(pass, id, where, source)),
+      );
+    });
+
+    it("holds a correction, not the posting it replaced, and names the posting that drops the id", async () => {
+      // Round three's pass 2 is posted without 10, then corrected, unmarked, at the same SHAs with it.
+      const corrected = [...records.slice(0, 8), { ...records[7]!, reread: undefined, findings: upTo(10).map(finding), verdict: "corrected" }, ...records.slice(8)];
+      const fixed = await review(corrected.map((record, index) => index === 7 ? { ...record, findings: upTo(9).map(finding) } : record), every);
+      expect(fixed.check).toContain("NOTICE record replacement pass 2 comment 9 replaces comment 8 at the same SHAs");
+      expect(fails(fixed.check)).toEqual([]);
+    });
   });
 });
 
