@@ -237,6 +237,16 @@ describe("F5: an observed value needs a source, and a required coverage needs re
     expect((await review([sourced], config)).check).toBe("ok\n");
   });
 
+  it.each(["not reported", "Not reported ", "  "])("fails an observed value whose source is %j, and passes the same value as null", async (source) => {
+    // Kickoff PR 442's pass 1 model, with the request copied into the observation.
+    const copied = rec("0", A, A, [], { runtime: "Codex", model: { requested: "gpt-6.2-astra", observed: "gpt-6.2-astra", source } });
+    const config = shapeConfig();
+    const said = source.trim() === "" ? "has no source" : `has the source "${source.trim()}"; a value the seat could not see is null`;
+    expect(fails((await review([copied], config)).check)).toEqual([`FAIL route pass 0 ${url(1)} model observed gpt-6.2-astra ${said}`]);
+    const unseen = rec("0", A, A, [], { runtime: "Codex", model: { requested: "gpt-6.2-astra", observed: null, source: "not reported" } });
+    expect((await review([unseen], config)).check).toBe(`UNVERIFIED route pass 0 ${url(1)} model not reported\n`);
+  });
+
   it("leaves an unreported value, which names its source, unverified", async () => {
     const unseen = rec("0", A, A, [], { effort: { requested: "high", observed: null, source: "not reported" } });
     expect((await review([unseen], shapeConfig())).check).toBe(`UNVERIFIED route pass 0 ${url(1)} effort not reported\n`);

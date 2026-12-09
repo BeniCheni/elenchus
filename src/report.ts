@@ -506,13 +506,17 @@ function checkObserved(
   table: Record<string, string[]> | undefined,
 ): void {
   if (pass.outcome.kind !== "recorded") return;
-  if (observed.observed !== null && !observed.source) {
+  // A value the seat could not see is null with the source "not reported", never a copy of the request.
+  const source = observed.source?.trim() ?? "";
+  if (observed.observed !== null && (source === "" || source.toLowerCase() === "not reported")) {
     items.push({
       severity: "fail",
       rule: "route",
       pass: pass.id,
       comment: pass.outcome.commentUrl,
-      message: `${field} observed ${observed.observed} has no source`,
+      message: source === ""
+        ? `${field} observed ${observed.observed} has no source`
+        : `${field} observed ${observed.observed} has the source "${source}"; a value the seat could not see is null`,
     });
   }
   if (observed.observed === null || observed.requested === null) {

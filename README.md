@@ -130,7 +130,7 @@ operator reads who posted each pass before allowing the key.
 | `pr` | The record names the pull request it is posted on. |
 | `sha-chain` | Each pass starts from the previous recorded pass's output (a re-read may start after it), and every output is in the head's history. |
 | `commits` | A writing pass lists exactly the commits it added. The record of a pass that does not write, one whose `seat_kind` is `read-only` or `none`, lists none. A pass with no `seat_kind` is not held to this. |
-| `route` | The observed model and effort are ones the configuration accepts for what was requested, and an observed value names its source. A pass with a `route` of its own records a listed runtime and requests a listed model and effort. |
+| `route` | The observed model and effort are ones the configuration accepts for what was requested, and an observed value names its source; a source of `"not reported"` belongs to a `null` observation, so beside a value it fails. A pass with a `route` of its own records a listed runtime and requests a listed model and effort. |
 | `authors` | The record's runtime is a configured vendor, and its commits carry that vendor's identity. |
 | `posted_by` | The record's `posted_by` is the comment's author. |
 | `retries` | A rejected record goes back to its seat, and is escalated to a person past `retry_cap` failed attempts; a record's `retries` matches the failures its comments show. |
