@@ -108,6 +108,8 @@ function authorizeCli(options: {
   red?: boolean; incomplete?: boolean; omitCoverage?: boolean; correction?: boolean; changed?: boolean;
   omitRuling?: boolean; omitCarries?: boolean; command?: "status" | "check" | "authorize";
   defaultBranch?: string; flags?: string[]; changedPath?: string;
+  /** The gate context of the default branch's own configuration, when it is not trunk; absent without one. */
+  defaultContext?: string;
 } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "elenchus-cli-authorize-"));
   const fixtures = path.join(dir, "fixtures");
@@ -130,6 +132,13 @@ function authorizeCli(options: {
   write("/repos/BeniCheni/elenchus", { default_branch: options.defaultBranch ?? "trunk" });
   write("/repos/BeniCheni/elenchus/pulls/1", { number: 1, state: "open", head: { sha: head }, base: { sha, ref: "trunk" } });
   write("/repos/BeniCheni/elenchus/commits/heads%2Ftrunk", { sha });
+  if (options.defaultBranch && options.defaultBranch !== "trunk") {
+    const tip = "4".repeat(40);
+    write(`/repos/BeniCheni/elenchus/commits/${encodeURIComponent(`heads/${options.defaultBranch}`)}`, { sha: tip });
+    if (options.defaultContext) write(`/repos/BeniCheni/elenchus/contents/.elenchus.json?ref=${tip}`, {
+      content: Buffer.from(JSON.stringify({ gate: { context: options.defaultContext } })).toString("base64"),
+    });
+  }
   write(`/repos/BeniCheni/elenchus/contents/.elenchus.json?ref=${sha}`, {
     content: Buffer.from(JSON.stringify(baseConfig)).toString("base64"),
   });
@@ -204,7 +213,16 @@ it("authorize serves a base that is not the default branch only with --base (13)
   const served = authorizeCli({ defaultBranch: "main", flags: ["--base", "trunk"] });
   expect(served.status, served.stderr).toBe(0);
   expect(served.stdout).toContain(`configuration: base trunk ${"1".repeat(40)}\n`);
+  expect(served.stdout).toContain(
+    `NOTICE base the default branch main has no .elenchus.json at ${"4".repeat(40)}, so no gate context was compared with kickoff/360\n`,
+  );
   expect(served.stdout).toContain(`would post kickoff/360 success on ${"1".repeat(40)}\n`);
+  const shared = authorizeCli({ defaultBranch: "main", defaultContext: "kickoff/360", flags: ["--base", "trunk"] });
+  expect(shared.status, shared.stderr).toBe(1);
+  expect(shared.stdout).toContain(
+    `FAIL base the default branch main's .elenchus.json at ${"4".repeat(40)} posts the gate context kickoff/360 too, so a status for base trunk would satisfy a check main requires; give trunk its own context\n`,
+  );
+  expect(shared.stdout).not.toContain("would post");
   const other = authorizeCli({ flags: ["--base", "main"] });
   expect(other.status, other.stderr).toBe(1);
   expect(other.stdout).toBe("FAIL base pull request 1's base is trunk, not main, the base --base names\n");

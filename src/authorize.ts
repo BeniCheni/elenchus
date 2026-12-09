@@ -4,7 +4,7 @@ import type { GhClient } from "./gh.js";
 import { loadReview, UnservedBaseError } from "./load.js";
 import { buildCheck } from "./report.js";
 import { checkRuling } from "./ruling.js";
-import type { CheckItem } from "./types.js";
+import type { CheckItem, GhContent } from "./types.js";
 
 type AuthorizationConfig = { baseRef: string; baseSha: string };
 
@@ -43,12 +43,10 @@ export async function authorize(
 ): Promise<AuthorizeResult> {
   // A status rests on a commit, not on a pull request, so the pull request must not pick the
   // configuration by picking its base: only the default branch's is served, or the one base the operator names.
-  let servedBase = options.base;
-  if (servedBase === undefined) {
-    const repository = await gh.get(`/repos/${repo}`) as { default_branch?: string };
-    if (!repository.default_branch) throw new Error(`GitHub returned no default branch for ${repo}`);
-    servedBase = repository.default_branch;
-  }
+  const repository = await gh.get(`/repos/${repo}`) as { default_branch?: string };
+  if (!repository.default_branch) throw new Error(`GitHub returned no default branch for ${repo}`);
+  const defaultBranch = repository.default_branch;
+  const servedBase = options.base ?? defaultBranch;
   const state = await loadReview(gh, repo, pr, undefined, { servedBase }).catch((error: unknown) => {
     if (error instanceof UnservedBaseError) return error;
     throw error;
@@ -104,6 +102,7 @@ export async function authorize(
   const ruling = checkRuling(state);
   if (ruling) items.push(...ruling.schema, ...ruling.synthesis, ...ruling.findings);
   items.push(...await checkHead(gh, state, true));
+  if (servedBase !== defaultBranch) items.push(await compareContexts(gh, repo, defaultBranch, baseRef, gate.context));
   const description = statusDescription(baseRef, baseSha);
   if (description.length > DESCRIPTION_LIMIT) items.push({
     severity: "fail",
@@ -127,4 +126,46 @@ export async function authorize(
     });
   }
   return { ...config, ok: true, head: state.head, context: gate.context, posted: !options.dryRun, items };
+}
+
+/**
+ * A ruleset matches a status by its context alone, whatever its description says. A base the
+ * operator names must therefore not post the default branch's context, or a status for a pull
+ * request against it would satisfy the default branch's required check on the same head.
+ */
+async function compareContexts(
+  gh: GhClient, repo: string, defaultBranch: string, baseRef: string, context: string,
+): Promise<CheckItem> {
+  const { sha } = await gh.get(`/repos/${repo}/commits/${encodeURIComponent(`heads/${defaultBranch}`)}`) as { sha: string };
+  const where = `the default branch ${defaultBranch}'s .elenchus.json at ${sha}`;
+  let file: GhContent;
+  try {
+    file = await gh.get(`/repos/${repo}/contents/.elenchus.json?ref=${encodeURIComponent(sha)}`) as GhContent;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes("Not Found")) throw new Error(`cannot read ${where} to compare gate contexts: ${message}`);
+    return {
+      severity: "notice", rule: "base",
+      message: `the default branch ${defaultBranch} has no .elenchus.json at ${sha}, so no gate context was compared with ${context}`,
+    };
+  }
+  let value: unknown;
+  try {
+    if (!file.content) throw new Error("GitHub returned no content");
+    value = JSON.parse(Buffer.from(file.content, "base64").toString("utf8")) as unknown;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot read ${where} to compare gate contexts: ${message}`);
+  }
+  const theirs = (value as { gate?: { context?: unknown } } | null)?.gate?.context;
+  if (theirs === context) return {
+    severity: "fail", rule: "base",
+    message: `${where} posts the gate context ${context} too, so a status for base ${baseRef} would satisfy a check ${defaultBranch} requires; give ${baseRef} its own context`,
+  };
+  return {
+    severity: "notice", rule: "base",
+    message: typeof theirs === "string"
+      ? `gate context ${context} differs from ${theirs}, which ${where} posts`
+      : `${where} names no gate context, so none was compared with ${context}`,
+  };
 }

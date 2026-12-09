@@ -13,6 +13,8 @@ import { comment, fenced, kickoffConfig } from "./graph.js";
 
 const repo = "owner/repo";
 const sha = "a".repeat(40);
+/** The default branch's tip, when the pull request's base is another branch. */
+const defaultTip = "d".repeat(40);
 const appId = 459;
 const service = "test Keychain item";
 const testInstallationToken = "stub-installation-token";
@@ -44,6 +46,8 @@ function world(options: {
   boundary?: string;
   baseRef?: string;
   defaultBranch?: string;
+  /** The default branch's own .elenchus.json, read when another base is served: its object, absent, or a failed read. */
+  defaultConfig?: Record<string, unknown> | "absent" | Error;
   configure?: (config: Config) => void;
 } = {}) {
   const configured = kickoffConfig();
@@ -73,6 +77,13 @@ function world(options: {
       if (path === root) return { default_branch: options.defaultBranch ?? "trunk" };
       if (path === `${root}/pulls/1`) return pull;
       if (path === `${root}/commits/${encodeURIComponent(`heads/${baseRef}`)}`) return { sha: baseSha };
+      if (path === `${root}/commits/${encodeURIComponent(`heads/${options.defaultBranch ?? "trunk"}`)}`) return { sha: defaultTip };
+      if (path === `${root}/contents/.elenchus.json?ref=${defaultTip}`) {
+        const value = options.defaultConfig ?? { gate: { context: "trunk/360" } };
+        if (value === "absent") throw new Error('{"message":"Not Found","status":"404"}gh: Not Found (HTTP 404)');
+        if (value instanceof Error) throw value;
+        return { content: Buffer.from(JSON.stringify(value)).toString("base64") };
+      }
       if (path === `${root}/issues/1/comments?per_page=100` && readOptions?.paginate) return comments;
       if (path === `${root}/contents/.elenchus.json?ref=${baseSha}`) {
         return { content: Buffer.from(JSON.stringify(configured)).toString("base64") };
@@ -1209,9 +1220,13 @@ describe("13: no pull request chooses the configuration its status rests on by c
     await withLocalApp(async (origin, requests) => {
       const { gh, calls } = world({ baseRef: "replay/main" });
       const result = await authorize(gh, repo, 1, { app: makeApp(origin, []), keychainService: service, base: "replay/main" });
-      expect(result).toEqual({ ok: true, posted: true, head: sha, context: "kickoff/360", baseRef: "replay/main", baseSha: sha, items: [] });
-      expect(calls).not.toContain(`/repos/${repo}`);
+      expect(result).toEqual({ ok: true, posted: true, head: sha, context: "kickoff/360", baseRef: "replay/main", baseSha: sha, items: [{
+        severity: "notice", rule: "base",
+        message: `gate context kickoff/360 differs from trunk/360, which the default branch trunk's .elenchus.json at ${defaultTip} posts`,
+      }] });
+      expect(calls).toContain(`/repos/${repo}`);
       expect(calls).toContain(`/repos/${repo}/contents/.elenchus.json?ref=${sha}`);
+      expect(calls).toContain(`/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`);
       expect(JSON.parse(requests[2]!.body)).toEqual({
         state: "success", context: "kickoff/360", description: description("replay/main"),
         target_url: "https://github.com/owner/repo/pull/1",
@@ -1224,7 +1239,40 @@ describe("13: no pull request chooses the configuration its status rests on by c
     expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual(refusal(
       "pull request 1's base is trunk, not replay/main, the base --base names",
     ));
-    expect(calls).toEqual([`/repos/${repo}/pulls/1`]);
+    expect(calls).toEqual([`/repos/${repo}`, `/repos/${repo}/pulls/1`]);
+  });
+
+  it("refuses a named base whose configuration posts the default branch's gate context, before the key is read", async () => {
+    await withLocalApp(async (origin, requests) => {
+      const keys: string[] = [];
+      const { gh, calls } = world({ baseRef: "replay/main", defaultConfig: { gate: { context: "kickoff/360" } } });
+      const result = await authorize(gh, repo, 1, { app: makeApp(origin, keys), keychainService: service, base: "replay/main" });
+      expect(result).toEqual({ ...refusal(
+        `the default branch trunk's .elenchus.json at ${defaultTip} posts the gate context kickoff/360 too, so a status for base replay/main would satisfy a check trunk requires; give replay/main its own context`,
+      ), baseRef: "replay/main", baseSha: sha });
+      expect(calls.slice(-2)).toEqual([
+        `/repos/${repo}/commits/${encodeURIComponent("heads/trunk")}`, `/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`,
+      ]);
+      expect(requests).toEqual([]);
+      expect(keys).toEqual([]);
+    });
+  });
+
+  it("serves a named base with a notice when the default branch has no configuration, as the replay's main has none", async () => {
+    const { gh } = world({ baseRef: "replay/main", defaultBranch: "main", defaultConfig: "absent" });
+    expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual({
+      ok: true, posted: false, head: sha, context: "kickoff/360", baseRef: "replay/main", baseSha: sha, items: [{
+        severity: "notice", rule: "base",
+        message: `the default branch main has no .elenchus.json at ${defaultTip}, so no gate context was compared with kickoff/360`,
+      }],
+    });
+  });
+
+  it("stops when the default branch's configuration cannot be read for the comparison", async () => {
+    const { gh } = world({ baseRef: "replay/main", defaultConfig: new Error("gh: Forbidden (HTTP 403)") });
+    await expect(authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).rejects.toThrow(
+      `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts: gh: Forbidden (HTTP 403)`,
+    );
   });
 
   it("refuses when GitHub names no default branch", async () => {

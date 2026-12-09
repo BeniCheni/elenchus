@@ -111,7 +111,12 @@ head would carry the first one's status. `authorize` therefore never lets a pull
 choose its configuration by choosing its base. It serves only a pull request whose base is
 the repository's default branch, and refuses any other before it reads a configuration. The
 operator serves one other base by naming it, as the replay does with `--base replay/main`;
-a pull request against any base but the named one is refused. The configuration is read at
+a pull request against any base but the named one is refused. A ruleset matches a status by
+its context alone, so a named base must not post the default branch's: `authorize` reads the
+default branch's `.elenchus.json` at its tip and refuses when its `gate.context` is the named
+base's, and says in a notice which contexts it compared, or that the default branch has none.
+A ruleset on any other branch that requires the same context is not compared; give each base
+the operator serves a context of its own. The configuration is read at
 that base's tip when `authorize` runs. Its first line, `configuration: base <ref> <sha>`,
 names the ref and that commit, and so does the posted status's description. A base ref too
 long to fit GitHub's 140 characters with the commit is refused.
