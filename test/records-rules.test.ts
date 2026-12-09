@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
+import { formatCheck } from "../src/format.js";
+import { loadReview } from "../src/load.js";
+import { buildCheck } from "../src/report.js";
 import type { SeatRecord } from "../src/types.js";
-import { exampleConfig, kickoffConfig } from "./graph.js";
+import { exampleConfig, graphGh, kickoffConfig } from "./graph.js";
 import {
-  A, B, C, finding, laterRound, rec, review, roundOne, shapeConfig, url,
+  A, B, C, comments, finding, laterRound, nodes, rec, review, roundOne, shapeConfig, url,
   type LaterRound, type RoundOne,
 } from "./kickoff-shape.js";
 
@@ -272,6 +275,22 @@ describe("F5: an observed value needs a source, and a required coverage needs re
     expect((await review(records, required)).check).toBe(`FAIL coverage pass 1 ${url(2)} coverage not reported\n`);
     const marked = shapeConfig({ passes: (passes) => { passes[1]!.coverage = true; } });
     expect((await review(records, marked)).check).toBe(`UNVERIFIED coverage pass 1 ${url(2)} coverage not reported\n`);
+  });
+
+  it("still fails it once the pull request is merged, and counts no paths there", async () => {
+    const merged = async (records: SeatRecord[], coverage: true | "required") => {
+      const gh = graphGh({ head: B, baseSha: A, baseRef: "main", nodes, comments: comments(records), mergedAt: C });
+      const config = shapeConfig({ passes: (passes) => { passes[1]!.coverage = coverage; } });
+      return formatCheck(buildCheck(await loadReview(gh, "BeniCheni/elenchus", 1, config)));
+    };
+    const notice = `NOTICE merged pull request merged at ${C}; range rules skipped\n`;
+    const silent = [rec("0", B, B), rec("1", B, B, ["1"])];
+    expect(await merged(silent, "required")).toBe(`${notice}FAIL coverage pass 1 ${url(2)} coverage not reported\n`);
+    // A pass marked true was never held on a merged review, and is not now.
+    expect(await merged(silent, true)).toBe(notice);
+    // A record that reports coverage is not counted against a manifest the merged review does not read.
+    const reported = [silent[0]!, { ...silent[1]!, coverage: { total: 99, reviewed: 99, skipped: [] } }];
+    expect(await merged(reported, "required")).toBe(notice);
   });
 });
 

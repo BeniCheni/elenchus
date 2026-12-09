@@ -207,7 +207,7 @@ export function buildCheck(state: ReviewState): CheckItem[] {
   checkRetries(state, items);
   checkPostedBy(state, items);
   checkPullNumber(state, items);
-  if (!state.pull.merged) checkCoverage(state, items);
+  checkCoverage(state, items);
   if (state.headPast) items.push({ severity: "fail", rule: "head", message: headPastMessage(state) });
   for (const item of state.unreadable) {
     if (item.attached) continue;
@@ -611,10 +611,14 @@ function checkRetries(state: ReviewState, items: CheckItem[]): void {
 }
 
 function checkCoverage(state: ReviewState, items: CheckItem[]): void {
+  // A merged review's range rules are skipped, and counting paths needs the range's manifest.
+  // Whether a record a pass requires coverage of reports any is in the record itself.
+  const merged = state.pull.merged === true;
   for (const pass of state.passes) {
     if (pass.outcome.kind !== "recorded") continue;
     const marked = state.config.passes.find((item) => item.id === pass.id)?.coverage;
     const record = pass.outcome.record;
+    if (merged && (marked !== "required" || record.coverage)) continue;
     if (!marked && record.coverage?.reviewed_paths === undefined) continue;
     if (!record.coverage) {
       items.push({
