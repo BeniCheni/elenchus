@@ -230,6 +230,13 @@ describe("handoff", () => {
       .rejects.toThrow("config.handoff.merge_command must include {merge_body}");
   });
 
+  it("names the configuration field when the merge command omits the repository, which gh would take from the remotes", async () => {
+    const config = kickoffConfig();
+    config.handoff!.merge_command = "gh pr merge {pr} --squash --match-head-commit {head} --subject {merge_message} --body {merge_body}";
+    await expect(buildHandoff(gh({ headVersion: "2", baseVersion: "1" }), "BeniCheni/elenchus", 1, config))
+      .rejects.toThrow("config.handoff.merge_command must include {repo}, for example --repo {repo}");
+  });
+
   it.each([{ total_commits: 0 }, { commits: [], total_commits: 2 }])("refuses incomplete commit attribution %j", async (range) => {
     const inner = gh({ headVersion: "2", baseVersion: "1" });
     const partial: GhClient = { async get(apiPath, options) {

@@ -20,6 +20,10 @@ export async function buildHandoff(
   if (!handoff.merge_command.includes("{merge_body}")) {
     throw new Error("config.handoff.merge_command must include {merge_body}");
   }
+  // Without the repository named, gh would merge whichever repository the checkout's remotes name.
+  if (!handoff.merge_command.includes("{repo}")) {
+    throw new Error("config.handoff.merge_command must include {repo}, for example --repo {repo}");
+  }
   for (const field of ["section_heading", "merge_command", "merge_message", "tag", "tag_message"] as const) {
     checkTemplate(field, handoff[field]);
   }
