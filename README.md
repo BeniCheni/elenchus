@@ -246,8 +246,12 @@ A pass can carry three more fields:
   table lists.
 
 Handoff refuses `handoff.merge_command` without `{merge_body}`. Include the placeholder where the merge CLI accepts its
-squash body, for example `--body {merge_body}`. It refuses one without `{repo}` too, for example `--repo {repo}`:
-without it `gh pr merge` takes its repository from the checkout's remotes, which need not be the one the block tags. The renderer shell-quotes it as one
+squash body, for example `--body {merge_body}`. It also refuses one that does not begin
+`gh pr merge {pr} --repo {repo}`, or that names a repository again after that (`--repo`, `-R`,
+or a cluster of short flags with `R` in it, so spell the other flags out): the block creates the
+tag in `{repo}`, and without that selector `gh pr merge` takes its repository from the checkout's
+remotes, which need not be the same one. `{repo}` anywhere else in the command, in a subject for
+instance, selects nothing. The rest of the command is the adopter's own. The renderer shell-quotes the body as one
 argument, just as it quotes `{merge_message}` for the subject. Each line names the configured
 pass, role and seat, followed by the standing record's runtime, model and effort. A re-read
 uses the latest record and includes the number of valid records for that pass. A missing

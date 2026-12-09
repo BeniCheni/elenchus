@@ -20,10 +20,7 @@ export async function buildHandoff(
   if (!handoff.merge_command.includes("{merge_body}")) {
     throw new Error("config.handoff.merge_command must include {merge_body}");
   }
-  // Without the repository named, gh would merge whichever repository the checkout's remotes name.
-  if (!handoff.merge_command.includes("{repo}")) {
-    throw new Error("config.handoff.merge_command must include {repo}, for example --repo {repo}");
-  }
+  checkMergeTarget(handoff.merge_command);
   for (const field of ["section_heading", "merge_command", "merge_message", "tag", "tag_message"] as const) {
     checkTemplate(field, handoff[field]);
   }
@@ -60,6 +57,25 @@ export async function buildHandoff(
   const trailers = await coAuthors(state, standingVendors);
   if (trailers.length) lines.push("", ...trailers);
   return renderBlock(gh, handoff, state, headVersion, subject, lines.join("\n"));
+}
+
+const MERGE_START = ["gh", "pr", "merge", "{pr}", "--repo", "{repo}"];
+
+/**
+ * The block tags the repository it was printed for, so the merge must name that repository
+ * itself: without the selector gh merges whichever repository the checkout's remotes name,
+ * and a later selector would replace the first. {repo} anywhere else selects nothing. The
+ * opening words are fixed, so no earlier flag can take --repo as its own value.
+ */
+function checkMergeTarget(template: string): void {
+  const words = template.trim().split(/\s+/);
+  if (MERGE_START.some((word, index) => words[index] !== word)) {
+    throw new Error(`config.handoff.merge_command must begin ${MERGE_START.join(" ")}, so the merge names the repository the block tags`);
+  }
+  const again = words.slice(MERGE_START.length).find((word) => /^--repo(=|$)/.test(word) || /^-[A-Za-z]*R/.test(word));
+  if (again !== undefined) {
+    throw new Error(`config.handoff.merge_command names a repository a second time (${again}); the block merges and tags {repo} alone`);
+  }
 }
 
 const controls = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g;

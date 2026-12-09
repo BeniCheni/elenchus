@@ -238,11 +238,39 @@ describe("handoff", () => {
       .rejects.toThrow("config.handoff.merge_command must include {merge_body}");
   });
 
-  it("names the configuration field when the merge command omits the repository, which gh would take from the remotes", async () => {
+  const begin = "config.handoff.merge_command must begin gh pr merge {pr} --repo {repo}, so the merge names the repository the block tags";
+  const second = (word: string) => `config.handoff.merge_command names a repository a second time (${word}); the block merges and tags {repo} alone`;
+  it.each([
+    ["omits the repository, which gh would take from the remotes",
+      "gh pr merge {pr} --squash --match-head-commit {head} --subject {merge_message} --body {merge_body}", begin],
+    ["names the repository only in its subject, where it selects nothing",
+      "gh pr merge {pr} --squash --subject {repo} --body {merge_body}", begin],
+    ["hands the selector to another flag as its value",
+      "gh pr merge {pr} --subject --repo {repo} --body {merge_body}", begin],
+    ["sets another repository in the environment before gh",
+      "GH_REPO=someone/else gh pr merge {pr} --repo {repo} --squash --body {merge_body}", begin],
+    ["names a second repository after the first", "gh pr merge {pr} --repo {repo} --squash --repo someone/else --body {merge_body}", second("--repo")],
+    ["names a second repository in one word", "gh pr merge {pr} --repo {repo} --squash --repo=someone/else --body {merge_body}", second("--repo=someone/else")],
+    ["names a second repository by the short flag", "gh pr merge {pr} --repo {repo} --squash -R someone/else --body {merge_body}", second("-R")],
+    ["names a second repository in a cluster of short flags", "gh pr merge {pr} --repo {repo} -sR someone/else --body {merge_body}", second("-sR")],
+  ])("refuses a merge command that %s", async (_, merge_command, message) => {
     const config = kickoffConfig();
-    config.handoff!.merge_command = "gh pr merge {pr} --squash --match-head-commit {head} --subject {merge_message} --body {merge_body}";
-    await expect(buildHandoff(gh({ headVersion: "2", baseVersion: "1" }), "BeniCheni/elenchus", 1, config))
-      .rejects.toThrow("config.handoff.merge_command must include {repo}, for example --repo {repo}");
+    config.handoff!.merge_command = merge_command;
+    const calls: string[] = [];
+    const inner = gh({ headVersion: "2", baseVersion: "1" });
+    const counting: GhClient = { async get(apiPath, options) { calls.push(apiPath); return inner.get(apiPath, options); } };
+    await expect(buildHandoff(counting, "BeniCheni/elenchus", 1, config)).rejects.toThrow(new Error(message));
+    // Refused from the configuration alone: nothing past the review itself is read, the tag least of all.
+    expect(calls.some((call) => call.includes("/git/matching-refs/") || call.includes("/contents/package.json"))).toBe(false);
+  });
+
+  it("prints the merge and every tag call against the one repository the review was read from", async () => {
+    const block = await buildHandoff(gh({ headVersion: "2", baseVersion: "1" }), "BeniCheni/elenchus", 1, kickoffConfig(), "Release");
+    const lines = block.split(" &&\n");
+    expect(lines.find((line) => line.startsWith("gh pr merge"))).toMatch(/^gh pr merge '1' --repo 'BeniCheni\/elenchus' --squash /);
+    expect(lines.filter((line) => /\bgh (api|pr view)\b/.test(line)).map((line) => line.match(/repos\/[^/]+\/[^/' ]+|--repo '[^']+'/)?.[0])).toEqual([
+      "repos/BeniCheni/elenchus", "--repo 'BeniCheni/elenchus'", "repos/BeniCheni/elenchus", "repos/BeniCheni/elenchus",
+    ]);
   });
 
   it.each([{ total_commits: 0 }, { commits: [], total_commits: 2 }])("refuses incomplete commit attribution %j", async (range) => {
