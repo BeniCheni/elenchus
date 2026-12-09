@@ -143,7 +143,7 @@ async function compareContexts(
     file = await gh.get(`/repos/${repo}/contents/.elenchus.json?ref=${encodeURIComponent(sha)}`) as GhContent;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (!message.includes("Not Found")) throw new Error(`cannot read ${where} to compare gate contexts: ${message}`);
+    if (!message.includes("Not Found")) throw new Error(`cannot read ${where} to compare gate contexts`, { cause: error });
     return {
       severity: "notice", rule: "base",
       message: `the default branch ${defaultBranch} has no .elenchus.json at ${sha}, so no gate context was compared with ${context}`,
@@ -154,8 +154,7 @@ async function compareContexts(
     if (!file.content) throw new Error("GitHub returned no content");
     value = JSON.parse(Buffer.from(file.content, "base64").toString("utf8")) as unknown;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`cannot read ${where} to compare gate contexts: ${message}`);
+    throw new Error(`cannot read ${where} to compare gate contexts`, { cause: error });
   }
   const theirs = (value as { gate?: { context?: unknown } } | null)?.gate?.context;
   if (theirs === context) return {

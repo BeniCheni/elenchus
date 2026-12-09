@@ -6,7 +6,7 @@ import { AppStatusClient } from "../src/app-status.js";
 import { authorize } from "../src/authorize.js";
 import type { GhClient } from "../src/gh.js";
 import { loadReview } from "../src/load.js";
-import { formatCheck } from "../src/format.js";
+import { formatCheck, formatError } from "../src/format.js";
 import { buildCheck, buildStatus } from "../src/report.js";
 import type { Config, GateConfig, SeatRecord } from "../src/types.js";
 import { comment, fenced, kickoffConfig } from "./graph.js";
@@ -1270,8 +1270,9 @@ describe("13: no pull request chooses the configuration its status rests on by c
 
   it("stops when the default branch's configuration cannot be read for the comparison", async () => {
     const { gh } = world({ baseRef: "replay/main", defaultConfig: new Error("gh: Forbidden (HTTP 403)") });
-    await expect(authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).rejects.toThrow(
-      `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts: gh: Forbidden (HTTP 403)`,
+    const error = await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
+    expect(formatError(error)).toBe(
+      `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts\ncaused by: gh: Forbidden (HTTP 403)`,
     );
   });
 

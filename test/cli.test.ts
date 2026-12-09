@@ -110,6 +110,8 @@ function authorizeCli(options: {
   defaultBranch?: string; flags?: string[]; changedPath?: string;
   /** The gate context of the default branch's own configuration, when it is not trunk; absent without one. */
   defaultContext?: string;
+  /** The default branch's .elenchus.json is not JSON. */
+  defaultBroken?: boolean;
 } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "elenchus-cli-authorize-"));
   const fixtures = path.join(dir, "fixtures");
@@ -135,8 +137,8 @@ function authorizeCli(options: {
   if (options.defaultBranch && options.defaultBranch !== "trunk") {
     const tip = "4".repeat(40);
     write(`/repos/BeniCheni/elenchus/commits/${encodeURIComponent(`heads/${options.defaultBranch}`)}`, { sha: tip });
-    if (options.defaultContext) write(`/repos/BeniCheni/elenchus/contents/.elenchus.json?ref=${tip}`, {
-      content: Buffer.from(JSON.stringify({ gate: { context: options.defaultContext } })).toString("base64"),
+    if (options.defaultContext || options.defaultBroken) write(`/repos/BeniCheni/elenchus/contents/.elenchus.json?ref=${tip}`, {
+      content: Buffer.from(options.defaultBroken ? "{ not json" : JSON.stringify({ gate: { context: options.defaultContext } })).toString("base64"),
     });
   }
   write(`/repos/BeniCheni/elenchus/contents/.elenchus.json?ref=${sha}`, {
@@ -223,6 +225,12 @@ it("authorize serves a base that is not the default branch only with --base (13)
     `FAIL base the default branch main's .elenchus.json at ${"4".repeat(40)} posts the gate context kickoff/360 too, so a status for base trunk would satisfy a check main requires; give trunk its own context\n`,
   );
   expect(shared.stdout).not.toContain("would post");
+  // An error's cause reaches the operator: the CLI prints it under the message.
+  const broken = authorizeCli({ defaultBranch: "main", defaultBroken: true, flags: ["--base", "trunk"] });
+  expect(broken.status, broken.stdout).toBe(2);
+  expect(broken.stderr).toMatch(new RegExp(
+    `^cannot read the default branch main's \\.elenchus\\.json at ${"4".repeat(40)} to compare gate contexts\ncaused by: .*JSON`,
+  ));
   const other = authorizeCli({ flags: ["--base", "main"] });
   expect(other.status, other.stderr).toBe(1);
   expect(other.stdout).toBe("FAIL base pull request 1's base is trunk, not main, the base --base names\n");
