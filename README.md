@@ -229,15 +229,19 @@ file.
 A pass can carry three more fields:
 
 - `coverage` is `true` or `"required"`. Under `"required"` a record that reports no coverage
-  fails `check`; under `true` it is UNVERIFIED.
+  fails `check`; under `true` it is UNVERIFIED, and stops `authorize` only when
+  `gate.blocking_unverified` names `coverage`.
 - `record_authors` lists the logins whose comments count as that pass's record, in place of the
   top-level list. A comment from any other login is ignored for that pass with a notice. While
   every seat posts through one account this changes nothing. It is the hook for a machine
   account: once seats post as one login and the maintainer as another, the ruling pass names
-  the maintainer's, and no seat can post a ruling.
+  the maintainer's, and no seat can post a ruling. Without it, any login in the top-level list
+  may post any pass, the ruling included.
 - `route` holds the pass's record to `runtimes`, `models` and `efforts`, each a list and each
   optional. The record's runtime, requested model and requested effort must be listed. The
-  vendor table still decides whether what was observed counts as what was requested.
+  vendor table still decides whether what was observed counts as what was requested. Without
+  it, a pass may run under any configured runtime and request any model or effort its vendor
+  table lists.
 
 Handoff refuses `handoff.merge_command` without `{merge_body}`. Include the placeholder where the merge CLI accepts its
 squash body, for example `--body {merge_body}`. The renderer shell-quotes it as one
@@ -264,7 +268,13 @@ Optional `finding_flow` names `opens`, ordered `carries`, and the later `ruling`
 `app_id`, `required_checks` (each `name` and optional `app_id`),
 `blocking_unverified` rules, and `allowed_changes`. `blocking_unverified` takes `coverage`,
 `route` (every unreported model or effort), and `model` or `effort` to block on that one value
-alone. `finding_flow.carry_every_id` turns on the wider `finding-carry` rule above. The allowed set names `paths`,
+alone; an unreported value the list does not name stays UNVERIFIED and does not stop `authorize`.
+`finding_flow.carry_every_id` turns on the wider `finding-carry` rule above. Without it, that rule
+holds each carrying pass's standing record to the opener's IDs, the standing synthesis to its
+earlier rounds and the rulings before it, and the standing ruling to its own rounds since the
+standing synthesis, and no more: an ID a later pass first carries (one pass 2.5 opens, say) can drop from a later pass 2
+record or from the ruling, and an earlier round's record can drop any ID, with no line from
+`check` or `authorize`. The allowed set names `paths`,
 `reread_pass` and optional `version_only` settings for the version `file`, test globs and
 `pattern`. The default version pattern accepts `MAJOR.MINOR.PATCH` with an optional
 prerelease. `authorize` requires `gate.allowed_changes`, `finding_flow.ruling`, at least one
