@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -241,6 +241,40 @@ it("authorize serves a base that is not the default branch only with --base (13)
     expect(usage.stdout).toBe("");
   }
 });
+
+it.each([["status", 0, 33], ["check", 1, 40]] as const)(
+  "%s alone, in a process of its own, reproduces the captured replay from the capture and nothing else",
+  (command, exit, gets) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "elenchus-replay-"));
+    const bin = path.join(dir, "bin");
+    mkdirSync(bin);
+    // Unlike fakeGh, a GET the capture does not hold is no 404: it stops the command, and is named.
+    writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env node
+const fs = require("fs");
+const path = require("path");
+const apiPath = process.argv[process.argv.length - 1];
+fs.appendFileSync(process.env.REPLAY_CALLS, apiPath + "\\n");
+const file = path.join(process.env.FIXTURE_DIR, encodeURIComponent(apiPath) + ".json");
+if (!fs.existsSync(file)) {
+  process.stderr.write("uncaptured GET " + apiPath + "\\n");
+  process.exit(2);
+}
+const fixture = fs.readFileSync(file, "utf8");
+process.stdout.write(process.argv.includes("--slurp") ? "[" + fixture + "]" : fixture);
+`);
+    chmodSync(path.join(bin, "gh"), 0o755);
+    const fixtures = path.join(root, "test/fixtures/replay-p9");
+    const calls = path.join(dir, "calls");
+    const result = run([command, "BeniCheni/elenchus#1"], { PATH: `${bin}:${process.env.PATH ?? ""}`, FIXTURE_DIR: fixtures, REPLAY_CALLS: calls });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(exit);
+    expect(result.stdout).toBe(readFileSync(path.join(fixtures, `${command}.txt`), "utf8"));
+    const made = readFileSync(calls, "utf8").trimEnd().split("\n");
+    expect(made).toHaveLength(gets);
+    const reviewed = "/repos/BeniCheni/elenchus/compare/09324fb...dcb914e3724e0e6ed0462f52f248185f9e138d6a";
+    expect(made.filter((call) => call.startsWith(reviewed))).toEqual([reviewed]);
+  },
+);
 
 it("status compares the head itself through dist/cli.js, and names the re-read a moved head needs (25-15)", () => {
   const [reviewed, head] = ["1".repeat(40), "2".repeat(40)];

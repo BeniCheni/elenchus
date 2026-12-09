@@ -405,17 +405,24 @@ function reviewCompare(gh: GhClient, repo: string, head: string, boundary?: stri
     const key = paginate ? `${spec}?per_page=100` : spec;
     const hit = cache.get(`${spec}?per_page=100`) ?? cache.get(key);
     if (hit) return hit;
-    const singlePage = reviewedRange ? cache.get(spec) : undefined;
-    if (singlePage?.commits && singlePage.total_commits === singlePage.commits.length) return singlePage;
-    try {
-      const value = (await gh.get(`/repos/${repo}/compare/${key}`, paginate ? { paginate: true } : undefined)) as GhCompare;
-      cache.set(key, value);
-      return value;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (message.includes("Not Found") || message.includes("No common ancestor")) throw new UnresolvedSha(spec);
-      throw error;
+    const read = async (path: string, pages: boolean): Promise<GhCompare> => {
+      try {
+        const value = (await gh.get(`/repos/${repo}/compare/${path}`, pages ? { paginate: true } : undefined)) as GhCompare;
+        cache.set(path, value);
+        return value;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("Not Found") || message.includes("No common ancestor")) throw new UnresolvedSha(spec);
+        throw error;
+      }
+    };
+    if (reviewedRange && paginate) {
+      // The reviewed range is read as one page first, whichever command asks: a page that lists
+      // every commit is the whole answer, and only one that does not is read again in pages.
+      const singlePage = cache.get(spec) ?? await read(spec, false);
+      if (singlePage.commits && singlePage.total_commits === singlePage.commits.length) return singlePage;
     }
+    return read(key, paginate);
   };
 }
 

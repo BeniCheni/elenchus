@@ -115,7 +115,8 @@ async function headCheck(options: {
           options.truncatedCompare === "right" && apiPath.includes(`/compare/${ANCESTOR}...${BASE}`)) {
         return { ...(value as GhCompare), total_commits: 2 };
       }
-      if (options.compare && apiPath.includes("/compare/") && request?.paginate) {
+      // The reviewed range is read as one page first, so the same answer is served in both forms.
+      if (options.compare && apiPath.includes("/compare/") && (request?.paginate || apiPath.endsWith(`/compare/${REVIEWED}...${HEAD}`))) {
         return { ...(value as GhCompare), ...options.compare };
       }
       return value;

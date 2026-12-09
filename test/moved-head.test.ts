@@ -141,6 +141,32 @@ describe("25-15: status compares the head and names the re-read check asks for",
     expect((await status(settled, gated, C)).next).toBe("next: authorize\nblocked: authorization required\n");
   });
 
+  it("reads the reviewed range as one page when that page lists every commit, and in pages only when it does not", async () => {
+    const range = `/repos/BeniCheni/elenchus/compare/${B}...${C}`;
+    async function compared(firstPageTotal?: number) {
+      const inner = graphGh({ head: C, baseSha: Z, baseRef: "main", nodes, comments: comments(ruled) });
+      const calls: string[] = [];
+      const gh: GhClient = {
+        async get(path, options) {
+          const tree = path.match(/\/git\/trees\/([0-9a-f]{40})\?recursive=1$/)?.[1];
+          if (tree) return { tree: trees[tree] ?? [], truncated: false };
+          if (path.startsWith(range)) calls.push(`${path}${options?.paginate ? " paginated" : ""}`);
+          const value = await inner.get(path, options);
+          // A first page that says there are more commits than it lists.
+          return path === range && firstPageTotal !== undefined ? { ...(value as object), total_commits: firstPageTotal } : value;
+        },
+      };
+      const state = await loadReview(gh, "BeniCheni/elenchus", 1, gated, { ranges: false });
+      return { calls, changes: await checkHeadChanges(gh, state) };
+    }
+    const complete = await compared();
+    expect(complete.calls).toEqual([range]);
+    expect(complete.changes).toEqual([{ severity: "fail", rule: "head", message: needs }]);
+    const partial = await compared(2);
+    expect(partial.calls).toEqual([range, `${range}?per_page=100 paginated`]);
+    expect(partial.changes).toEqual([{ severity: "fail", rule: "head", message: needs }]);
+  });
+
   it("names nothing for a commit of an allowed shape", async () => {
     const docs = await status(ruled, gated, C, "docs");
     expect(docs.changes).toEqual([{ severity: "notice", rule: "head", message: `${C} allowed shape: only configured paths` }]);
