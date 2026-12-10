@@ -198,21 +198,23 @@ describe("handoff", () => {
       .rejects.toThrow("repository Beni Cheni/elenchus cannot be named in the block");
   });
 
-  it.each(["section_heading", "merge_command", "merge_message", "tag_message", "tag", "green"] as const)(
+  it.each(["section_heading", "merge_args", "merge_message", "tag_message", "tag", "green"] as const)(
     "names the handoff field %s when its template contains a control", async (field) => {
       const config = kickoffConfig();
       if (field === "green") config.handoff!.green[0] += "\u009b";
+      else if (field === "merge_args") config.handoff!.merge_args![2] += "\u009b";
       else config.handoff![field] += "\u009b";
       const client = gh({ headVersion: "2", baseVersion: "1" });
+      const named = field === "green" ? "green[0]" : field === "merge_args" ? "merge_args[2]" : field;
       await expect(buildHandoff(client, "BeniCheni/elenchus", 1, config, "Release"))
-        .rejects.toThrow("config.handoff." + (field === "green" ? "green[0]" : field) + " contains a control character");
+        .rejects.toThrow(`config.handoff.${named} contains a control character`);
     },
   );
 
   it("folds record and changelog controls wherever they enter the block", async () => {
     const config = kickoffConfig();
     config.passes = [{ id: "0", role: "brief", seat: "operator" }];
-    config.handoff!.merge_command += " {subject} {version} {tag}";
+    config.handoff!.merge_args!.push("{subject}", "{version}", "{tag}");
     const record = { ...seat("0"), model: { requested: "haiku", observed: null, source: "log\x1b\0end" } };
     const version = "2";
     const client = gh({ headVersion: version, baseVersion: "1", records: [record],
@@ -231,37 +233,127 @@ describe("handoff", () => {
     ).rejects.toThrow(/version did not change/);
   });
 
-  it("names the configuration field when the merge command omits the body", async () => {
+  /** One pass and no trailer, so the whole body is one known line. */
+  function onePass(mergeArgs?: string[]) {
     const config = kickoffConfig();
-    config.handoff!.merge_command = "gh pr merge {pr} --subject {merge_message}";
-    await expect(buildHandoff(gh({ headVersion: "2", baseVersion: "1" }), "BeniCheni/elenchus", 1, config))
-      .rejects.toThrow("config.handoff.merge_command must include {merge_body}");
+    config.passes = [{ id: "0", role: "brief", seat: "operator" }];
+    config.vendors.claude!.authors = [];
+    if (mergeArgs) config.handoff!.merge_args = mergeArgs;
+    return { config, records: [seat("0")], body: "Pass 0 — brief, seat operator — Claude Code, model claude-fable-5-2, effort xhigh" };
+  }
+
+  /** A client that also says whether handoff read anything past the review itself. */
+  function counting(options: Parameters<typeof gh>[0]) {
+    const calls: string[] = [];
+    const inner = gh(options);
+    const client: GhClient = { async get(apiPath, getOptions) { calls.push(apiPath); return inner.get(apiPath, getOptions); } };
+    const readPastReview = () => calls.some((call) => call.includes("/git/matching-refs/") || call.includes("/contents/package.json"));
+    return { client, readPastReview };
+  }
+
+  const example = "gh pr merge {pr} --repo {repo} --squash --match-head-commit {head} --subject {merge_message} --body {merge_body}";
+  const noLongerRead = "config.handoff.merge_command is no longer read: list the words that follow gh pr merge {pr} --repo {repo} in config.handoff.merge_args, one argument to an entry, and remove merge_command";
+
+  it("writes the merge's opening words itself and hands gh each configured word after them, as the example lists them", async () => {
+    // The example's own list, read from the file: the test names no argument the file does not.
+    expect(kickoffConfig().handoff!.merge_args).toEqual(["--squash", "--match-head-commit", "{head}", "--subject", "{merge_message}", "--body", "{merge_body}"]);
+    expect(kickoffConfig().handoff!.merge_command).toBeUndefined();
+    const { config, records, body } = onePass();
+    const block = await buildHandoff(gh({ headVersion: "2", baseVersion: "1", records }), "BeniCheni/elenchus", 1, config, "Release");
+    expect(block.split(" &&\n")[3]).toBe(
+      `gh pr merge '1' --repo 'BeniCheni/elenchus' --squash --match-head-commit '${HEAD}' --subject 'v2 — Release' --body '${body}'`,
+    );
   });
 
-  const begin = "config.handoff.merge_command must begin gh pr merge {pr} --repo {repo}, so the merge names the repository the block tags";
-  const second = (word: string) => `config.handoff.merge_command names a repository a second time (${word}); the block merges and tags {repo} alone`;
-  it.each([
-    ["omits the repository, which gh would take from the remotes",
-      "gh pr merge {pr} --squash --match-head-commit {head} --subject {merge_message} --body {merge_body}", begin],
-    ["names the repository only in its subject, where it selects nothing",
-      "gh pr merge {pr} --squash --subject {repo} --body {merge_body}", begin],
-    ["hands the selector to another flag as its value",
-      "gh pr merge {pr} --subject --repo {repo} --body {merge_body}", begin],
-    ["sets another repository in the environment before gh",
-      "GH_REPO=someone/else gh pr merge {pr} --repo {repo} --squash --body {merge_body}", begin],
-    ["names a second repository after the first", "gh pr merge {pr} --repo {repo} --squash --repo someone/else --body {merge_body}", second("--repo")],
-    ["names a second repository in one word", "gh pr merge {pr} --repo {repo} --squash --repo=someone/else --body {merge_body}", second("--repo=someone/else")],
-    ["names a second repository by the short flag", "gh pr merge {pr} --repo {repo} --squash -R someone/else --body {merge_body}", second("-R")],
-    ["names a second repository in a cluster of short flags", "gh pr merge {pr} --repo {repo} -sR someone/else --body {merge_body}", second("-sR")],
-  ])("refuses a merge command that %s", async (_, merge_command, message) => {
+  it("keeps its own opening words first whatever order the configured words come in, and takes a flag joined to its value as one word", async () => {
+    const { config, records, body } = onePass(["--body={merge_body}", "--subject={merge_message}", "--match-head-commit", "{head}", "--squash"]);
+    const block = await buildHandoff(gh({ headVersion: "2", baseVersion: "1", records }), "BeniCheni/elenchus", 1, config, "Release");
+    expect(block.split(" &&\n")[3]).toBe(
+      `gh pr merge '1' --repo 'BeniCheni/elenchus' '--body=${body}' '--subject=v2 — Release' --match-head-commit '${HEAD}' --squash`,
+    );
+  });
+
+  it("selects the repository itself when the configuration names it only in the subject", async () => {
+    const { config, records, body } = onePass(["--squash", "--subject", "{repo}", "--body", "{merge_body}"]);
+    const block = await buildHandoff(gh({ headVersion: "2", baseVersion: "1", records }), "BeniCheni/elenchus", 1, config, "Release");
+    expect(block.split(" &&\n")[3]).toBe(`gh pr merge '1' --repo 'BeniCheni/elenchus' --squash --subject 'BeniCheni/elenchus' --body '${body}'`);
+  });
+
+  it("prints what the shell would read as a second command, an expansion or a redirection as one quoted argument each", async () => {
+    const words = ["&&", "false", ";", "$(touch pwned)", "`touch pwned`", "it's", "two words", "#", ">pwned", "*", "~", "=ls", "{a,b}", "$HOME", "|", "-"];
+    const { config, records, body } = onePass(["--squash", "--body", "{merge_body}", ...words]);
+    const block = await buildHandoff(gh({ headVersion: "2", baseVersion: "1", records }), "BeniCheni/elenchus", 1, config, "Release");
+    const lines = block.split(" &&\n");
+    expect(lines[3]).toBe(
+      `gh pr merge '1' --repo 'BeniCheni/elenchus' --squash --body '${body}' ` +
+      "'&&' 'false' ';' '$(touch pwned)' '`touch pwned`' 'it'\\''s' 'two words' '#' '>pwned' '*' '~' '=ls' '{a,b}' '$HOME' '|' '-'",
+    );
+    // The merge is still one step of the chain, and the tag's steps follow it.
+    expect(lines[4]).toMatch(/^merge_commit=\$\(gh pr view '1' --repo 'BeniCheni\/elenchus' /);
+    expect(lines.filter((line) => line.startsWith("gh pr merge"))).toHaveLength(1);
+  });
+
+  it("names the configuration field when the merge arguments omit the body", async () => {
     const config = kickoffConfig();
-    config.handoff!.merge_command = merge_command;
-    const calls: string[] = [];
-    const inner = gh({ headVersion: "2", baseVersion: "1" });
-    const counting: GhClient = { async get(apiPath, options) { calls.push(apiPath); return inner.get(apiPath, options); } };
-    await expect(buildHandoff(counting, "BeniCheni/elenchus", 1, config)).rejects.toThrow(new Error(message));
-    // Refused from the configuration alone: nothing past the review itself is read, the tag least of all.
-    expect(calls.some((call) => call.includes("/git/matching-refs/") || call.includes("/contents/package.json"))).toBe(false);
+    config.handoff!.merge_args = ["--squash", "--subject", "{merge_message}"];
+    const { client, readPastReview } = counting({ headVersion: "2", baseVersion: "1" });
+    await expect(buildHandoff(client, "BeniCheni/elenchus", 1, config))
+      .rejects.toThrow(new Error("config.handoff.merge_args must include {merge_body}"));
+    expect(readPastReview()).toBe(false);
+  });
+
+  it("refuses a configuration with no merge arguments, and names what they follow", async () => {
+    const config = kickoffConfig();
+    delete config.handoff!.merge_args;
+    const { client, readPastReview } = counting({ headVersion: "2", baseVersion: "1" });
+    await expect(buildHandoff(client, "BeniCheni/elenchus", 1, config))
+      .rejects.toThrow(new Error("config.handoff.merge_args must list the arguments that follow gh pr merge {pr} --repo {repo}"));
+    expect(readPastReview()).toBe(false);
+  });
+
+  it.each([
+    ["the example's own command as earlier versions read it", example],
+    ["names the repository only in its subject, where it selected nothing", "gh pr merge {pr} --squash --subject {repo} --body {merge_body}"],
+    ["names a second repository after the first", "gh pr merge {pr} --repo {repo} --squash --repo someone/else --body {merge_body}"],
+    ["puts a second command between the merge and the tag", `${example} && false`],
+    ["ends the merge and starts another command", `${example}; false`],
+    ["sets another repository in the environment before gh", `GH_REPO=someone/else ${example}`],
+  ])("refuses the shell template merge_command, whether or not merge_args stands beside it: %s", async (_, merge_command) => {
+    for (const keepArgs of [true, false]) {
+      const config = kickoffConfig();
+      config.handoff!.merge_command = merge_command;
+      if (!keepArgs) delete config.handoff!.merge_args;
+      const { client, readPastReview } = counting({ headVersion: "2", baseVersion: "1" });
+      await expect(buildHandoff(client, "BeniCheni/elenchus", 1, config)).rejects.toThrow(new Error(noLongerRead));
+      // Refused from the configuration alone: nothing past the review itself is read, the tag least of all.
+      expect(readPastReview()).toBe(false);
+    }
+  });
+
+  const second = (word: string) => `config.handoff.merge_args gives gh a word it would read as a second repository (${word}); the block merges and tags {repo} alone, and a flag whose value may begin with a dash is written with it as one entry, as in --subject={merge_message}`;
+  it.each([
+    ["by the long flag", ["--squash", "--repo", "someone/else", "--body", "{merge_body}"], "--repo"],
+    ["in one word", ["--squash", "--repo=someone/else", "--body", "{merge_body}"], "--repo=someone/else"],
+    ["by the short flag", ["--squash", "-R", "someone/else", "--body", "{merge_body}"], "-R"],
+    ["in a cluster of short flags", ["-sR", "someone/else", "--body", "{merge_body}"], "-sR"],
+    ["with the block's own repository again", ["--squash", "--repo", "{repo}", "--body", "{merge_body}"], "--repo"],
+  ])("refuses merge arguments that name a repository %s", async (_, merge_args, word) => {
+    const config = kickoffConfig();
+    config.handoff!.merge_args = merge_args;
+    const { client, readPastReview } = counting({ headVersion: "2", baseVersion: "1" });
+    await expect(buildHandoff(client, "BeniCheni/elenchus", 1, config)).rejects.toThrow(new Error(second(word)));
+    expect(readPastReview()).toBe(false);
+  });
+
+  it("refuses a repository a subject brings into a word of its own, before the tag is read, and prints the same subject joined to its flag", async () => {
+    const bare = onePass(["--squash", "{subject}", "--body", "{merge_body}"]);
+    const tagReads: TagRead[] = [];
+    await expect(buildHandoff(gh({ headVersion: "2", baseVersion: "1", records: bare.records, tagReads }), "BeniCheni/elenchus", 1, bare.config, "--repo=someone/else"))
+      .rejects.toThrow(new Error(second("--repo=someone/else")));
+    expect(tagReads).toEqual([]);
+    const joined = onePass(["--squash", "--subject={subject}", "--body", "{merge_body}"]);
+    const block = await buildHandoff(gh({ headVersion: "2", baseVersion: "1", records: joined.records }), "BeniCheni/elenchus", 1, joined.config, "--repo=someone/else");
+    expect(block.split(" &&\n")[3]).toBe(`gh pr merge '1' --repo 'BeniCheni/elenchus' --squash '--subject=--repo=someone/else' --body '${joined.body}'`);
   });
 
   it("prints the merge and every tag call against the one repository the review was read from", async () => {
@@ -379,9 +471,10 @@ const releaseBody = [
   "Co-authored-by: Claude <noreply@anthropic.com>",
 ].join("\n");
 
-function releaseReview(change: { version?: string; tag?: string } = {}) {
+function releaseReview(change: { version?: string; tag?: string; mergeArgs?: string[] } = {}) {
   const config = kickoffConfig();
   if (change.tag) config.handoff!.tag = change.tag;
+  if (change.mergeArgs) config.handoff!.merge_args = change.mergeArgs;
   config.passes = [
     { id: "brief", role: "cold\r\nread", seat: "reviewer" },
     { id: "ship", role: "ruling", seat: "owner" },
@@ -447,6 +540,7 @@ const shaped = (shape) => args.length === shape.length && shape.every((value, i)
 const repo = "repos/BeniCheni/elenchus";
 if (args[0] === "pr" && args[1] === "merge") {
   fs.appendFileSync(file("merge-calls"), "called\n");
+  fs.writeFileSync(file("merge-args"), JSON.stringify(args));
   if (env.FAIL_MERGE !== "0") process.exit(1);
   const body = args.indexOf("--body");
   if (body >= 0) fs.writeFileSync(file("body"), args[body + 1]);
@@ -600,6 +694,17 @@ describe.each(shells)("the printed block in $name", (shell) => {
     expect(git(checkout, ["rev-parse", "HEAD"]).trim()).toBe(tip);
     expect(git(checkout, ["rev-parse", "v0.5.5"]).trim()).toBe(tagObject);
     expect(read("npm")).toBe("run typecheck\ntest\nrun build\n");
+  });
+
+  test("hands gh every configured word as one argument, runs none of them, and still reaches the tag", async () => {
+    const { dir, checkout, run, read, repositoryTag } = blockCheckout();
+    const words = ["&&", "false", ";", "$(touch pwned)", "`touch pwned`", "it's", "two words", "#", ">pwned", "*", "~", "=ls", "{a,b}", "$HOME", "|", "-"];
+    const block = await releaseReview({ mergeArgs: ["--squash", "--body", "{merge_body}", ...words] });
+    expect(run(block, shell)).toBe(0);
+    expect(JSON.parse(read("merge-args"))).toEqual(["pr", "merge", "1", "--repo", "BeniCheni/elenchus", "--squash", "--body", releaseBody, ...words]);
+    expect(read("merge-calls")).toBe("called\n");
+    for (const where of [checkout, dir]) expect(existsSync(path.join(where, "pwned"))).toBe(false);
+    expect(repositoryTag()).toEqual(["tag", read("squash")]);
   });
 
   test.each([

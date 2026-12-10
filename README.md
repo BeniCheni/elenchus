@@ -252,14 +252,22 @@ A pass can carry three more fields:
   it, a pass may run under any configured runtime and request any model or effort its vendor
   table lists.
 
-Handoff refuses `handoff.merge_command` without `{merge_body}`. Include the placeholder where the merge CLI accepts its
-squash body, for example `--body {merge_body}`. It also refuses one that does not begin
-`gh pr merge {pr} --repo {repo}`, or that names a repository again after that (`--repo`, `-R`,
-or a cluster of short flags with `R` in it, so spell the other flags out): the block creates the
-tag in `{repo}`, and without that selector `gh pr merge` takes its repository from the checkout's
-remotes, which need not be the same one. `{repo}` anywhere else in the command, in a subject for
-instance, selects nothing. The rest of the command is the adopter's own. The renderer shell-quotes the body as one
-argument, just as it quotes `{merge_message}` for the subject. Each line names the configured
+Handoff writes the merge's opening words itself: `gh pr merge`, the reviewed pull request, and
+`--repo` with the repository the block tags. `handoff.merge_args` lists the words that follow,
+one argument to an entry:
+`["--squash", "--match-head-commit", "{head}", "--subject", "{merge_message}", "--body", "{merge_body}"]`
+in the example. Each entry reaches `gh` as one argument. A plain flag is printed as written;
+anything else is filled and shell-quoted whole. So the shell reads nothing in the list, and the
+merge stays one command of the block whatever the list holds: a `;` or an `&&` there is a word
+`gh` is handed. Handoff refuses a list without `{merge_body}`; put the placeholder where the merge
+CLI accepts its squash body, as the example does. It refuses an entry `gh` would read as a
+repository of its own, as written or as filled (`--repo`, `-R`, or a cluster of short flags with
+`R` in it, so spell the other flags out): the block creates the tag in the one repository it
+merges. A value that may begin with a dash goes in one entry with its flag, as in
+`--subject={merge_message}`. Handoff also refuses `handoff.merge_command`, the shell template
+earlier versions read, and names `merge_args` in its place; `status` and `check` still load a
+file that carries it. The rest of the list is the adopter's own. The body is one
+argument, as `{merge_message}` is for the subject. Each line names the configured
 pass, role and seat, followed by the standing record's runtime, model and effort. A re-read
 uses the latest record and includes the number of valid records for that pass. A missing
 observation carries the request and its source. The trailers use the first configured author
@@ -386,7 +394,7 @@ requires the configured App's review status. The seat token has its own reposito
 - **git.** git runs only through an allowlist of `prep`'s exact invocations in `src/git.ts`, with
   hooks turned off. The only other program `prep` runs is `npm ci`.
 - **Releases.** `handoff` prints the release block for the maintainer to run, and runs none
-  of it. The block's writes are the configured merge command and two `gh api` POSTs to the
+  of it. The block's writes are one `gh pr merge` with the configured arguments and two `gh api` POSTs to the
   merged repository, `git/tags` for the annotated tag object and `git/refs` for its ref.
   Its other `gh` calls read. It pushes nothing with git.
 

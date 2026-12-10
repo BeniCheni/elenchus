@@ -92,8 +92,14 @@ export type HandoffConfig = {
   tag_message: string;
   /** Squash subject, with `{subject}` filled. */
   merge_message: string;
-  /** Shell command with a required `{merge_body}` and optional substitutions including `{pr}` and `{merge_message}`. */
-  merge_command: string;
+  /**
+   * The words that follow `gh pr merge <pr> --repo <repo>`, which handoff writes itself: one argument to an
+   * entry, with a required `{merge_body}` and optional substitutions including `{merge_message}` and `{head}`.
+   * Required by handoff alone.
+   */
+  merge_args?: string[];
+  /** The shell template earlier versions read. Still parsed, so an older file loads; handoff refuses it. */
+  merge_command?: string;
   green: string[];
 };
 

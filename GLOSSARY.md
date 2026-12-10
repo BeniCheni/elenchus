@@ -199,5 +199,5 @@ at the new head.
 The paste-ready text, prepared for the reviewed head, that merges the pull request and creates
 the annotated tag on the merge commit in the merged repository, for the **maintainer** to run. It
 holds the merge to that head only if
-the repository's merge template includes the head.
+the repository's merge arguments include the head.
 _Avoid_: handoff block

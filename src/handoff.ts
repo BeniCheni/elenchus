@@ -17,13 +17,11 @@ export async function buildHandoff(
   const state = await loadReview(gh, repo, pr, config);
   const handoff = state.config.handoff;
   if (!handoff) throw new Error("config has no handoff");
-  if (!handoff.merge_command.includes("{merge_body}")) {
-    throw new Error("config.handoff.merge_command must include {merge_body}");
-  }
-  checkMergeTarget(handoff.merge_command);
-  for (const field of ["section_heading", "merge_command", "merge_message", "tag", "tag_message"] as const) {
+  const mergeArgs = mergeArguments(handoff);
+  for (const field of ["section_heading", "merge_message", "tag", "tag_message"] as const) {
     checkTemplate(field, handoff[field]);
   }
+  mergeArgs.forEach((arg, i) => checkTemplate(`merge_args[${i}]`, arg));
   handoff.green.forEach((command, i) => checkTemplate(`green[${i}]`, command));
   const standingVendors = new Set<string>();
   const lines = state.passes.map(({ id, role, seat, outcome }) => {
@@ -49,33 +47,51 @@ export async function buildHandoff(
   if (headVersion === baseVersion) {
     throw new Error(`version did not change: ${handoff.version_file} is ${headVersion} at the head and the base`);
   }
-  const heading = substitute(handoff.section_heading, { version: headVersion }, (value) => value);
+  const heading = fill(handoff.section_heading, { version: headVersion });
   const subject = subjectOverride?.trim()
     ? subjectOverride.trim()
     : changelogSubject(await readContents(gh, repo, handoff.changelog, state.head), heading);
   if (!subject) throw new Error(`changelog has no section for ${headVersion}`);
   const trailers = await coAuthors(state, standingVendors);
   if (trailers.length) lines.push("", ...trailers);
-  return renderBlock(gh, handoff, state, headVersion, subject, lines.join("\n"));
+  return renderBlock(gh, handoff, mergeArgs, state, headVersion, subject, lines.join("\n"));
 }
 
-const MERGE_START = ["gh", "pr", "merge", "{pr}", "--repo", "{repo}"];
+const MERGE = "gh pr merge {pr} --repo {repo}";
 
 /**
- * The block tags the repository it was printed for, so the merge must name that repository
- * itself: without the selector gh merges whichever repository the checkout's remotes name,
- * and a later selector would replace the first. {repo} anywhere else selects nothing. The
- * opening words are fixed, so no earlier flag can take --repo as its own value.
+ * The block merges with one command, and handoff writes its opening words itself: gh pr merge,
+ * the reviewed pull request, and the repository the block tags. The configuration lists only
+ * the words that follow, and each reaches gh as one argument. So nothing the configuration
+ * holds is read by the shell, and none of it can stand before the selector or take it as a
+ * flag's value. A shell template cannot be held to that, so the older merge_command is refused.
  */
-function checkMergeTarget(template: string): void {
-  const words = template.trim().split(/\s+/);
-  if (MERGE_START.some((word, index) => words[index] !== word)) {
-    throw new Error(`config.handoff.merge_command must begin ${MERGE_START.join(" ")}, so the merge names the repository the block tags`);
+function mergeArguments(handoff: HandoffConfig): string[] {
+  if (handoff.merge_command !== undefined) {
+    throw new Error(`config.handoff.merge_command is no longer read: list the words that follow ${MERGE} in config.handoff.merge_args, one argument to an entry, and remove merge_command`);
   }
-  const again = words.slice(MERGE_START.length).find((word) => /^--repo(=|$)/.test(word) || /^-[A-Za-z]*R/.test(word));
-  if (again !== undefined) {
-    throw new Error(`config.handoff.merge_command names a repository a second time (${again}); the block merges and tags {repo} alone`);
+  const args = handoff.merge_args;
+  if (!args) throw new Error(`config.handoff.merge_args must list the arguments that follow ${MERGE}`);
+  if (!args.some((arg) => arg.includes("{merge_body}"))) throw new Error("config.handoff.merge_args must include {merge_body}");
+  args.forEach(refuseSelector);
+  return args;
+}
+
+/**
+ * A word gh would read as a repository of its own, after the one the block tags. It is asked of
+ * each entry as written and again as filled, since a subject can bring the word in.
+ */
+function refuseSelector(word: string): void {
+  if (/^--repo(=|$)/.test(word) || /^-[A-Za-z]*R/.test(word)) {
+    throw new Error(`config.handoff.merge_args gives gh a word it would read as a second repository (${visible(word)}); the block merges and tags {repo} alone, and a flag whose value may begin with a dash is written with it as one entry, as in --subject={merge_message}`);
   }
+}
+
+/** One argument of the merge as the shell hands it to gh: a plain flag as written, anything else quoted whole. */
+function mergeWord(template: string, values: Record<string, string>): string {
+  const word = fill(template, values);
+  refuseSelector(word);
+  return /^--?[A-Za-z][A-Za-z-]*$/.test(template) ? template : shellQuote(word);
 }
 
 const controls = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g;
@@ -205,6 +221,7 @@ function conflictFilter(tag: string): string {
 async function renderBlock(
   gh: GhClient,
   handoff: HandoffConfig,
+  mergeArgs: string[],
   { pr, repo, head, baseRef }: ReviewState,
   version: string,
   subject: string,
@@ -213,17 +230,18 @@ async function renderBlock(
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error(`repository ${visible(repo)} cannot be named in the block`);
   refuseControl("version", version);
   const values = { version, subject, repo, head };
-  const tag = fillRaw(handoff.tag, values);
+  const tag = fill(handoff.tag, values);
   refuseControl("tag", tag);
   if (tag.startsWith("-")) throw new Error(`tag ${tag} begins with a dash`);
   refuseControl("base", baseRef);
-  const tagMessage = oneLine(fillRaw(handoff.tag_message, values));
-  const mergeMessage = oneLine(fillRaw(handoff.merge_message, values));
-  await requireCreatableTag(gh, repo, tag);
-  const merge = fillCommand(handoff.merge_command, {
+  const tagMessage = oneLine(fill(handoff.tag_message, values));
+  const mergeMessage = oneLine(fill(handoff.merge_message, values));
+  const mergeValues = {
     version, subject: oneLine(subject), repo, head: oneLine(head),
     pr: String(pr), merge_message: mergeMessage, merge_body: body, tag,
-  });
+  };
+  const merge = ["gh pr merge", shellQuote(String(pr)), "--repo", shellQuote(repo), ...mergeArgs.map((arg) => mergeWord(arg, mergeValues))].join(" ");
+  await requireCreatableTag(gh, repo, tag);
   const tagRef = `refs/tags/${tag}`;
   const tracking = `refs/remotes/origin/${baseRef}`;
   // The tag is read and written through gh, against the repository the block merges, so no git
@@ -247,19 +265,11 @@ async function renderBlock(
   return `${lines.join(" &&\n")}\n`;
 }
 
-function fillRaw(template: string, values: Record<string, string>): string {
-  return substitute(template, values, (value) => value);
-}
-
-function fillCommand(template: string, values: Record<string, string>): string {
-  return substitute(template, values, shellQuote);
-}
-
-function substitute(template: string, values: Record<string, string>, encode: (value: string) => string): string {
+function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (token, key: string) => {
     const value = values[key];
     if (value === undefined) throw new Error(`handoff template ${token} has no value`);
-    return encode(value);
+    return value;
   });
 }
 

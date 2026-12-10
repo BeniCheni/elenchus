@@ -50,6 +50,19 @@ describe("repository policy configuration", () => {
     expect(() => parseConfig({ ...config, ...change })).toThrow(/config\./);
   });
 
+  it("reads the handoff's merge words as a list of strings, and still loads a file that carries the older merge_command", () => {
+    const config = kickoffConfig();
+    for (const merge_args of ["--squash --body {merge_body}", ["--squash", 7]]) {
+      expect(() => parseConfig({ ...config, handoff: { ...config.handoff, merge_args } }))
+        .toThrow("config.handoff.merge_args must be a list of strings");
+    }
+    const { merge_args: _, ...older } = config.handoff!;
+    const merge_command = "gh pr merge {pr} --squash --subject {merge_message}";
+    expect(parseConfig({ ...config, handoff: { ...older, merge_command } }).handoff).toEqual({ ...older, merge_command });
+    expect(parseConfig({ ...config, handoff: older }).handoff).toEqual(older);
+    expect(() => parseConfig({ ...config, handoff: { ...older, merge_command: 7 } })).toThrow("config.handoff.merge_command must be a string");
+  });
+
   it("rejects a malformed version pattern when loading configuration", () => {
     const config = kickoffConfig();
     config.gate!.allowed_changes!.version_only!.pattern = "[";

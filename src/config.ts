@@ -235,7 +235,7 @@ function parseInstalls(value: unknown, unknownKeys: string[]): InstallConfig[] {
 
 function parseHandoff(value: unknown, unknownKeys: string[]): HandoffConfig {
   const raw = fields(value, "config.handoff", unknownKeys, [
-    "version_file", "changelog", "section_heading", "tag", "tag_message", "merge_message", "merge_command", "green",
+    "version_file", "changelog", "section_heading", "tag", "tag_message", "merge_message", "merge_command", "merge_args", "green",
   ]);
   const stringField = (key: string) => {
     const field = raw[key];
@@ -249,7 +249,8 @@ function parseHandoff(value: unknown, unknownKeys: string[]): HandoffConfig {
     tag: stringField("tag"),
     tag_message: stringField("tag_message"),
     merge_message: stringField("merge_message"),
-    merge_command: stringField("merge_command"),
+    ...(raw.merge_args === undefined ? {} : { merge_args: stringList(raw.merge_args, "config.handoff.merge_args") }),
+    ...(raw.merge_command === undefined ? {} : { merge_command: stringField("merge_command") }),
     green: stringList(raw.green, "config.handoff.green"),
   };
 }
