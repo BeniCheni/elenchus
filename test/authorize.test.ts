@@ -6,12 +6,15 @@ import { AppStatusClient } from "../src/app-status.js";
 import { authorize } from "../src/authorize.js";
 import type { GhClient } from "../src/gh.js";
 import { loadReview } from "../src/load.js";
+import { formatCheck, formatError } from "../src/format.js";
 import { buildCheck, buildStatus } from "../src/report.js";
 import type { Config, GateConfig, SeatRecord } from "../src/types.js";
 import { comment, fenced, kickoffConfig } from "./graph.js";
 
 const repo = "owner/repo";
 const sha = "a".repeat(40);
+/** The default branch's tip, when the pull request's base is another branch. */
+const defaultTip = "d".repeat(40);
 const appId = 459;
 const service = "test Keychain item";
 const testInstallationToken = "stub-installation-token";
@@ -41,6 +44,12 @@ function world(options: {
   repo?: string;
   changedPath?: string;
   boundary?: string;
+  baseRef?: string;
+  defaultBranch?: string;
+  /** The default branch's own .elenchus.json, read when another base is served: its object, absent, or a failed read. */
+  defaultConfig?: Record<string, unknown> | "absent" | Error;
+  /** What GitHub answers for the list of files at the default branch's tip, in place of one that follows defaultConfig. */
+  defaultTree?: unknown;
   configure?: (config: Config) => void;
 } = {}) {
   const configured = kickoffConfig();
@@ -57,7 +66,8 @@ function world(options: {
   const head = options.head ?? sha;
   const baseSha = options.changedPath ? sha : head;
   const heads = options.intermediateHead ? [baseSha, options.intermediateHead, head] : [baseSha, head];
-  const pull = { number: 1, state: options.state ?? "open", head: { sha: head }, base: { ref: "trunk", sha: baseSha } };
+  const baseRef = options.baseRef ?? "trunk";
+  const pull = { number: 1, state: options.state ?? "open", head: { sha: head }, base: { ref: baseRef, sha: baseSha } };
   const comments = (options.records ?? allPasses.map((pass) => record(pass))).map((entry, i) =>
     comment(i + 1, fenced(entry), `2026-11-14T00:00:${String(i).padStart(2, "0")}Z`),
   );
@@ -66,8 +76,22 @@ function world(options: {
     async get(path, readOptions) {
       calls.push(path);
       const root = `/repos/${options.repo ?? repo}`;
+      if (path === root) return { default_branch: options.defaultBranch ?? "trunk" };
       if (path === `${root}/pulls/1`) return pull;
-      if (path === `${root}/commits/heads%2Ftrunk`) return { sha: baseSha };
+      if (path === `${root}/commits/${encodeURIComponent(`heads/${baseRef}`)}`) return { sha: baseSha };
+      if (path === `${root}/commits/${encodeURIComponent(`heads/${options.defaultBranch ?? "trunk"}`)}`) return { sha: defaultTip };
+      if (path === `${root}/git/trees/${defaultTip}`) {
+        if (options.defaultTree instanceof Error) throw options.defaultTree;
+        if ("defaultTree" in options) return options.defaultTree;
+        const entry = (name: string) => ({ path: name, mode: "100644", type: "blob", sha: "e".repeat(40) });
+        return { sha: defaultTip, truncated: false, tree: [entry("README.md"), ...(options.defaultConfig === "absent" ? [] : [entry(".elenchus.json")])] };
+      }
+      if (path === `${root}/contents/.elenchus.json?ref=${defaultTip}`) {
+        const value = options.defaultConfig ?? { gate: { context: "trunk/360" } };
+        if (value === "absent") throw new Error("gh: Not Found (HTTP 404)");
+        if (value instanceof Error) throw value;
+        return { content: Buffer.from(JSON.stringify(value)).toString("base64") };
+      }
       if (path === `${root}/issues/1/comments?per_page=100` && readOptions?.paginate) return comments;
       if (path === `${root}/contents/.elenchus.json?ref=${baseSha}`) {
         return { content: Buffer.from(JSON.stringify(configured)).toString("base64") };
@@ -170,7 +194,7 @@ describe("authorize with its real App client", () => {
       expect(requests[0]?.body).toBe("");
       expect(requests[1]?.body).toBe("");
       expect(JSON.parse(requests[2]!.body)).toEqual({
-        state: "success", context: "kickoff/360", description: "Review complete at this commit",
+        state: "success", context: "kickoff/360", description: `Review complete; configuration from trunk at ${sha}`,
         target_url: "https://github.com/owner/repo/pull/1",
       });
     });
@@ -190,7 +214,9 @@ describe("authorize with its real App client", () => {
 
   it.each([302, 307, 308])("refuses a %s from the local App server without following it", async (status) => {
     await withLocalApp(async (origin, requests) => {
-      await expect(makeApp(origin, []).post({ repo, pr: 1, context: "kickoff/360", sha, appId, keychainService: service }))
+      await expect(makeApp(origin, []).post({
+        repo, pr: 1, context: "kickoff/360", sha, appId, keychainService: service, description: "Review complete",
+      }))
         .rejects.toThrow(/could not connect/);
       expect(requests.map(({ path }) => path)).toEqual(["/repos/owner/repo/installation"]);
     }, appId, status);
@@ -460,12 +486,16 @@ it("carries IDs named in an accepted correction once the synthesis re-reads", as
   expect(carry).toEqual([expect.objectContaining({ finding: "F32", message: expect.stringContaining("issuecomment-6") })]);
 });
 
-it("allows an early same-range synthesis correction to drop an ID it introduced", async () => {
+it("refuses an early same-range synthesis correction that drops an ID, and admits one that keeps it", async () => {
   const finding = { id: "F32", severity: "note", status: "open" as const };
-  const records = [record("cold"), record("synthesis", { findings: [finding] }), record("synthesis"), record("ruling")];
-  const { gh } = world({ records });
-  expect(await authorize(gh, repo, 1, { dryRun: true })).toMatchObject({
-    ok: true, items: [expect.objectContaining({ rule: "record replacement" })],
+  const chain = (correction: SeatRecord["findings"]) => world({ records: [
+    record("cold"), record("synthesis", { findings: [finding] }), record("synthesis", { findings: correction }), record("ruling"),
+  ] }).gh;
+  expect(await authorize(chain([]), repo, 1, { dryRun: true })).toMatchObject({
+    ok: false, items: [{ severity: "fail", rule: "schema", pass: "synthesis", message: "a replacement must keep finding F32 of comment 2" }],
+  });
+  expect(await authorize(chain([{ ...finding, status: "fixed" }]), repo, 1, { dryRun: true })).toMatchObject({
+    ok: true, items: [{ rule: "record replacement", message: "pass synthesis comment 3 replaces comment 2 at the same SHAs" }],
   });
 });
 
@@ -516,14 +546,30 @@ it.each(["2.5", "3"] as const)("pass %s carries a legacy ID when its marked re-r
   expect(result.items.filter(({ severity }) => severity === "fail")).toEqual([carry]);
 });
 
-it.each(["synthesis", "ruling"])("defers the whole replacement chain for the standing %s", async (pass) => {
-  const records = fullPasses.flatMap((id) => id === pass
-    ? [record(id, { findings: [rulingFinding] }), record(id, { findings: [{ ...rulingFinding, id: "F10" }] }), record(id)]
-    : [record(id)]);
-  const { gh } = world({ records, allPasses: fullPasses });
-  const result = await authorize(gh, repo, 1, { dryRun: true });
-  expect(result).toMatchObject({ ok: true, posted: false });
-  expect(result.items.map(({ rule }) => rule)).toEqual(["record replacement", "record replacement"]);
+it.each(["synthesis", "ruling"])("holds every link of the standing %s's replacement chain to the ids it replaces", async (pass) => {
+  const at = fullPasses.indexOf(pass) + 1;
+  const chain = (second: SeatRecord["findings"], third: SeatRecord["findings"]) => world({
+    allPasses: fullPasses,
+    records: fullPasses.flatMap((id) => id === pass
+      ? [record(id, { findings: [rulingFinding] }), record(id, { findings: second }), record(id, { findings: third })]
+      : [record(id)]),
+  }).gh;
+  const dropped = await authorize(chain([{ ...rulingFinding, id: "F10" }], []), repo, 1, { dryRun: true });
+  expect(dropped.ok).toBe(false);
+  expect(dropped.items.filter(({ rule }) => rule === "schema")).toEqual([at + 1, at + 2].map((id) => expect.objectContaining({
+    pass, comment: `https://github.com/BeniCheni/elenchus/pull/1#issuecomment-${id}`,
+    message: `a replacement must keep finding F9 of comment ${at}`,
+  })));
+  expect(dropped.items.some(({ rule }) => rule === "record replacement")).toBe(false);
+  const killed = { ...rulingFinding, status: "killed" as const };
+  const kept = await authorize(
+    chain([rulingFinding, { ...rulingFinding, id: "F10" }], [killed, { ...killed, id: "F10" }]), repo, 1, { dryRun: true },
+  );
+  expect(kept).toMatchObject({ ok: true, posted: false });
+  expect(kept.items.map(({ rule, message }) => [rule, message])).toEqual([
+    ["record replacement", `pass ${pass} comment ${at + 1} replaces comment ${at} at the same SHAs`],
+    ["record replacement", `pass ${pass} comment ${at + 2} replaces comment ${at + 1} at the same SHAs`],
+  ]);
 });
 
 function rulingReread(findings: SeatRecord["findings"], executorWrites: boolean, introducedByCorrection = false) {
@@ -688,14 +734,18 @@ it.each([
   expect(result.items.filter(({ rule }) => rule === "ruling")).toEqual(ok ? [] : [expect.objectContaining({ finding: "F9" })]);
 });
 
-it("RR5 admits a same-range ruling correction before the executor", async () => {
-  const records = [
+it("RR5 refuses a same-range ruling correction that drops F9 before the executor, and admits one that kills it", async () => {
+  const chain = (correction: SeatRecord["findings"]) => world({ allPasses: fullPasses, records: [
     ...fullPasses.slice(0, 5).map((pass) => record(pass)),
-    record("ruling", { findings: [rulingFinding] }), record("ruling"), record("exec"),
-  ];
-  const { gh } = world({ allPasses: fullPasses, records });
-  expect(await authorize(gh, repo, 1, { dryRun: true })).toMatchObject({
-    ok: true, posted: false, items: [expect.objectContaining({ rule: "record replacement" })],
+    record("ruling", { findings: [rulingFinding] }), record("ruling", { findings: correction }), record("exec"),
+  ] }).gh;
+  const dropped = await authorize(chain([]), repo, 1, { dryRun: true });
+  expect(dropped).toMatchObject({ ok: false, items: [
+    { rule: "schema", pass: "ruling", message: "a replacement must keep finding F9 of comment 6" },
+    { rule: "ruling", finding: "F9", message: "blocking finding F9 must be fixed or killed (status: open)" },
+  ] });
+  expect(await authorize(chain([{ ...rulingFinding, status: "killed" }]), repo, 1, { dryRun: true })).toMatchObject({
+    ok: true, posted: false, items: [{ rule: "record replacement", message: "pass ruling comment 7 replaces comment 6 at the same SHAs" }],
   });
 });
 
@@ -1056,4 +1106,289 @@ it.each([
     expect.objectContaining({ rule: "config", message: expect.stringContaining(path) }),
   ], baseRef: "trunk", baseSha: sha });
   expect(calls.some((call) => call.includes("check-runs"))).toBe(false);
+});
+
+it("refuses a synthesis posted before an earlier pass's standing record, though the head rule allows the commit (F7)", async () => {
+  const at = (id: number) => `https://github.com/BeniCheni/elenchus/pull/1#issuecomment-${id}`;
+  const reread = { reread: true as const, input_sha: rereadHead, output_sha: rereadHead };
+  const records = [
+    ...fullPasses.map((pass) => record(pass)),
+    record("reply", { reread: true, output_sha: rereadHead, commits: [rereadHead] }),
+  ];
+  const options = { allPasses: fullPasses, boundary: "synthesis", head: rereadHead, changedPath: "docs/notes.md" };
+  const stale = await authorize(world({ ...options, records }).gh, repo, 1, { dryRun: true });
+  expect(stale.ok).toBe(false);
+  expect(stale.items).toEqual([
+    {
+      severity: "fail", rule: "ruling", pass: "synthesis", comment: at(5),
+      message: `pass reply record ${at(8)} was posted after the standing synthesis ${at(5)}; pass synthesis re-reads`,
+    },
+    { severity: "notice", rule: "head", message: `${rereadHead} allowed shape: only configured paths` },
+  ]);
+  const current = world({ ...options, records: [...records, record("synthesis", reread), record("ruling", reread)] });
+  expect(await authorize(current.gh, repo, 1, { dryRun: true })).toMatchObject({ ok: true, posted: false, items: [] });
+});
+
+describe("15: the gate blocks on an unreported model without blocking on an unreported effort", () => {
+  const passes = ["cold", "synthesis", "ruling"];
+  const at = (id: number) => `https://github.com/BeniCheni/elenchus/pull/1#issuecomment-${id}`;
+  const model = { requested: "claude-fable-5-2", observed: "claude-fable-5-2", source: "session transcript" };
+  const effort = { requested: "xhigh", observed: "xhigh", source: "session transcript" };
+  const block = (rules: GateConfig["blocking_unverified"]) => (config: Config) => { config.gate!.blocking_unverified = rules; };
+  const decide = (rules: GateConfig["blocking_unverified"], change: Partial<SeatRecord>) =>
+    authorize(world({ records: passes.map((pass) => record(pass, change)), configure: block(rules) }).gh, repo, 1, { dryRun: true });
+  const lines = (field: string) => `${passes.map((pass, i) => `UNVERIFIED route pass ${pass} ${at(i + 1)} ${field} not reported`).join("\n")}\n`;
+
+  it("serves a head whose records report the model and not the effort when only model blocks", async () => {
+    expect(await decide(["model"], { model })).toMatchObject({ ok: true, posted: false, items: [] });
+    const refused = await decide(["model"], { effort });
+    expect(refused.ok).toBe(false);
+    expect(formatCheck(refused.items)).toBe(lines("model"));
+  });
+
+  it("blocks on the effort alone when only effort is named", async () => {
+    expect(await decide(["effort"], { effort })).toMatchObject({ ok: true, posted: false, items: [] });
+    const refused = await decide(["effort"], { model });
+    expect(refused.ok).toBe(false);
+    expect(formatCheck(refused.items)).toBe(lines("effort"));
+  });
+
+  it("keeps route blocking on both, and blocks on neither when nothing is named", async () => {
+    const both = await decide(["route"], {});
+    expect(formatCheck(both.items)).toBe(passes.flatMap((pass, i) => ["model", "effort"]
+      .map((field) => `UNVERIFIED route pass ${pass} ${at(i + 1)} ${field} not reported`)).join("\n") + "\n");
+    expect(await decide([], {})).toMatchObject({ ok: true, items: [] });
+  });
+
+  it("refuses a rule it does not know", async () => {
+    await expect(decide(["speed" as "model"], {})).rejects.toThrow("config.gate.blocking_unverified has unknown rule speed");
+  });
+});
+
+describe("14: authorize lists each standing record's pass, comment id and poster", () => {
+  type Listed = { baseRef: string; baseSha: string; records: { pass: string; comment: number; postedBy: string }[] };
+  const corrected = [
+    record("cold"), record("cold", { not_verified: ["the second posting stands"] }), record("synthesis"), record("ruling"),
+  ];
+  const standing = [
+    { pass: "cold", comment: 2, postedBy: "BeniCheni" },
+    { pass: "synthesis", comment: 3, postedBy: "BeniCheni" },
+    { pass: "ruling", comment: 4, postedBy: "BeniCheni" },
+  ];
+
+  it("hands the list over before the key is read", async () => {
+    await withLocalApp(async (origin) => {
+      const listed: Listed[] = [];
+      const atKeyRead: Listed[] = [];
+      const app = new AppStatusClient(origin, async () => {
+        atKeyRead.push(...listed);
+        return privateKey;
+      });
+      const result = await authorize(world({ records: corrected }).gh, repo, 1, {
+        app, keychainService: service, onReview: (review) => { listed.push(review); },
+      });
+      expect(result).toMatchObject({ ok: true, posted: true });
+      expect(atKeyRead).toEqual([{ baseRef: "trunk", baseSha: sha, records: standing }]);
+    });
+  });
+
+  it("lists what stands when it refuses, and leaves out a pass with no record", async () => {
+    const listed: Listed[] = [];
+    const result = await authorize(world({ records: corrected.slice(0, 3) }).gh, repo, 1, {
+      dryRun: true, onReview: (review) => { listed.push(review); },
+    });
+    expect(result.ok).toBe(false);
+    expect(listed).toEqual([{ baseRef: "trunk", baseSha: sha, records: standing.slice(0, 2) }]);
+  });
+});
+
+describe("13: no pull request chooses the configuration its status rests on by choosing its base", () => {
+  const description = (ref: string) => `Review complete; configuration from ${ref} at ${sha}`;
+  const refusal = (message: string) => ({ ok: false, items: [{ severity: "fail", rule: "base", message }] });
+
+  it("refuses a second pull request with the same head against a base whose configuration is lax", async () => {
+    // The first pull request, against the default branch, is held by that branch's configuration.
+    const held = await authorize(world({ blockRoute: true }).gh, repo, 1, { dryRun: true });
+    expect(held).toMatchObject({ ok: false, baseRef: "trunk", baseSha: sha });
+    // The second has the same head, and its base is a branch whose configuration blocks nothing.
+    await withLocalApp(async (origin, requests) => {
+      const keys: string[] = [];
+      const { gh, calls } = world({ baseRef: "lax" });
+      const result = await authorize(gh, repo, 1, { app: makeApp(origin, keys), keychainService: service });
+      expect(result).toEqual(refusal(
+        "pull request 1's base is lax; authorize serves only the default branch, trunk, unless --base names another",
+      ));
+      expect(calls).toEqual([`/repos/${repo}`, `/repos/${repo}/pulls/1`]);
+      expect(requests).toEqual([]);
+      expect(keys).toEqual([]);
+    });
+  });
+
+  it("serves a base that is not the default branch when the operator names it, and names it in the status", async () => {
+    await withLocalApp(async (origin, requests) => {
+      const { gh, calls } = world({ baseRef: "replay/main" });
+      const result = await authorize(gh, repo, 1, { app: makeApp(origin, []), keychainService: service, base: "replay/main" });
+      expect(result).toEqual({ ok: true, posted: true, head: sha, context: "kickoff/360", baseRef: "replay/main", baseSha: sha, items: [{
+        severity: "notice", rule: "base",
+        message: `gate context kickoff/360 differs from trunk/360, which the default branch trunk's .elenchus.json at ${defaultTip} posts`,
+      }] });
+      expect(calls).toContain(`/repos/${repo}`);
+      expect(calls).toContain(`/repos/${repo}/contents/.elenchus.json?ref=${sha}`);
+      expect(calls).toContain(`/repos/${repo}/git/trees/${defaultTip}`);
+      expect(calls).toContain(`/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`);
+      expect(JSON.parse(requests[2]!.body)).toEqual({
+        state: "success", context: "kickoff/360", description: description("replay/main"),
+        target_url: "https://github.com/owner/repo/pull/1",
+      });
+    });
+  });
+
+  it("refuses a pull request whose base is not the one the operator named, the default branch included", async () => {
+    const { gh, calls } = world();
+    expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual(refusal(
+      "pull request 1's base is trunk, not replay/main, the base --base names",
+    ));
+    expect(calls).toEqual([`/repos/${repo}`, `/repos/${repo}/pulls/1`]);
+  });
+
+  it("refuses a named base whose configuration posts the default branch's gate context, before the key is read", async () => {
+    await withLocalApp(async (origin, requests) => {
+      const keys: string[] = [];
+      const { gh, calls } = world({ baseRef: "replay/main", defaultConfig: { gate: { context: "kickoff/360" } } });
+      const result = await authorize(gh, repo, 1, { app: makeApp(origin, keys), keychainService: service, base: "replay/main" });
+      expect(result).toEqual({ ...refusal(
+        `the default branch trunk's .elenchus.json at ${defaultTip} posts the gate context kickoff/360 too, so a status for base replay/main would satisfy a check trunk requires; give replay/main its own context`,
+      ), baseRef: "replay/main", baseSha: sha });
+      expect(calls.slice(-3)).toEqual([
+        `/repos/${repo}/commits/${encodeURIComponent("heads/trunk")}`, `/repos/${repo}/git/trees/${defaultTip}`,
+        `/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`,
+      ]);
+      expect(requests).toEqual([]);
+      expect(keys).toEqual([]);
+    });
+  });
+
+  it("refuses a named base whose gate context differs from the default branch's only in case, which GitHub does not tell apart", async () => {
+    const { gh } = world({ baseRef: "replay/main", defaultConfig: { gate: { context: "Kickoff/360" } } });
+    expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual({ ...refusal(
+      `the default branch trunk's .elenchus.json at ${defaultTip} posts the gate context Kickoff/360, which GitHub reads as kickoff/360, so a status for base replay/main would satisfy a check trunk requires; give replay/main its own context`,
+    ), baseRef: "replay/main", baseSha: sha });
+  });
+
+  it("serves a named base with a notice when the default branch has no configuration, as the replay's main has none", async () => {
+    const { gh, calls } = world({ baseRef: "replay/main", defaultBranch: "main", defaultConfig: "absent" });
+    expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual({
+      ok: true, posted: false, head: sha, context: "kickoff/360", baseRef: "replay/main", baseSha: sha, items: [{
+        severity: "notice", rule: "base",
+        message: `the default branch main has no .elenchus.json at ${defaultTip}, so no gate context was compared with kickoff/360`,
+      }],
+    });
+    // The list of the tip's files said so. The file itself, which would answer 404, was never asked for.
+    expect(calls).toContain(`/repos/${repo}/git/trees/${defaultTip}`);
+    expect(calls).not.toContain(`/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`);
+  });
+
+  it("stops when the default branch's configuration cannot be read for the comparison", async () => {
+    const { gh } = world({ baseRef: "replay/main", defaultConfig: new Error("gh: Forbidden (HTTP 403)") });
+    const error = await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
+    expect(formatError(error)).toBe(
+      `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts\ncaused by: gh: Forbidden (HTTP 403)`,
+    );
+  });
+
+  it.each([
+    [{ gate: { context: 17 } }, "config.gate.context must be a string"],
+    [{ gate: { context: "" } }, "config.gate.context must be a string"],
+    [{ gate: "kickoff/360" }, "config.gate must be an object"],
+  ])("stops on a default-branch gate it cannot read as one, %j, where a file with no gate is a notice", async (defaultConfig, cause) => {
+    const { gh } = world({ baseRef: "replay/main", defaultConfig });
+    const error = await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
+    expect(formatError(error)).toBe(
+      `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts\ncaused by: ${cause}`,
+    );
+    // The control: the same file without its gate has no context to compare, and the base is served.
+    const { gate: _, ...rest } = { passes: [], ...defaultConfig };
+    expect(await authorize(world({ baseRef: "replay/main", defaultConfig: rest }).gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject({
+      ok: true, posted: false, items: [{
+        severity: "notice", rule: "base",
+        message: `the default branch trunk's .elenchus.json at ${defaultTip} names no gate context, so none was compared with kickoff/360`,
+      }],
+    });
+  });
+
+  const cannotRead = (cause: string) =>
+    `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts\ncaused by: ${cause}`;
+  const noConfiguration = { ok: true, posted: false, items: [{
+    severity: "notice", rule: "base",
+    message: `the default branch trunk has no .elenchus.json at ${defaultTip}, so no gate context was compared with kickoff/360`,
+  }] };
+
+  // gh 2.106.1 printed the first of these for a 502 whose body was {"message":"HTTP 404","errors":"Not Found"},
+  // and the second for a 502 whose message was "upstream diagnostic (HTTP 404)".
+  it.each([
+    "gh: Not Found (HTTP 404)",
+    "gh: upstream diagnostic (HTTP 404) (HTTP 502)",
+    "gh: Introuvable (HTTP 404)",
+    "gh: Not Found (HTTP 502)",
+    "Not Found",
+  ])("never takes a failed read for a missing default-branch file, whatever status and words it carries: %s", async (failure) => {
+    const read = (change: Parameters<typeof world>[0]) =>
+      authorize(world({ baseRef: "replay/main", ...change }).gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
+    // The list of the tip's files cannot be read.
+    expect(formatError(await read({ defaultTree: new Error(failure) }))).toBe(cannotRead(failure));
+    // The list names the file, and the file cannot be read.
+    expect(formatError(await read({ defaultConfig: new Error(failure) }))).toBe(cannotRead(failure));
+    // The control: the same world with a list that does not name the file is served, with the notice.
+    expect(await read({ defaultConfig: new Error(failure), defaultTree: { truncated: false, tree: [] } })).toMatchObject(noConfiguration);
+  });
+
+  it.each([
+    ["is cut short", { truncated: true, tree: [] }],
+    ["does not say whether it is whole", { tree: [] }],
+    ["holds no list", { truncated: false }],
+    ["holds an entry with no name", { truncated: false, tree: [{ path: "README.md" }, { mode: "100644" }] }],
+    ["holds an entry that is nothing", { truncated: false, tree: [null] }],
+    ["is nothing", null],
+  ])("stops when the list of the default branch's files %s", async (_, defaultTree) => {
+    const { gh, calls } = world({ baseRef: "replay/main", defaultConfig: "absent", defaultTree });
+    const error = await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
+    expect(formatError(error)).toBe(cannotRead("GitHub returned no whole list of the commit's files"));
+    expect(calls.at(-1)).toBe(`/repos/${repo}/git/trees/${defaultTip}`);
+  });
+
+  it("finds the file by its whole name at the root of the list", async () => {
+    const entry = (name: string) => ({ path: name, mode: "100644", type: "blob", sha: "e".repeat(40) });
+    const near = { truncated: false, tree: [entry(".elenchus.json.bak"), entry("elenchus.json"), entry(".ELENCHUS.JSON")] };
+    const absent = world({ baseRef: "replay/main", defaultConfig: { gate: { context: "kickoff/360" } }, defaultTree: near });
+    expect(await authorize(absent.gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject(noConfiguration);
+    const present = world({
+      baseRef: "replay/main", defaultConfig: { gate: { context: "kickoff/360" } },
+      defaultTree: { truncated: false, tree: [...near.tree, entry(".elenchus.json")] },
+    });
+    expect(await authorize(present.gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject({ ok: false, items: [{ severity: "fail", rule: "base" }] });
+  });
+
+  it("refuses when GitHub names no default branch", async () => {
+    const { gh } = world({ defaultBranch: "" });
+    await expect(authorize(gh, repo, 1, { dryRun: true })).rejects.toThrow("GitHub returned no default branch for owner/repo");
+  });
+
+  it("refuses a base ref the status description cannot name in full, before the key is read", async () => {
+    const [fits, long] = [`b/${"r".repeat(58)}`, `b/${"r".repeat(59)}`];
+    expect(description(fits)).toHaveLength(140);
+    await withLocalApp(async (origin, requests) => {
+      const keys: string[] = [];
+      const served = await authorize(world({ baseRef: fits, defaultBranch: fits }).gh, repo, 1, { app: makeApp(origin, keys), keychainService: service });
+      expect(served).toMatchObject({ ok: true, posted: true, baseRef: fits });
+      expect(JSON.parse(requests[2]!.body)).toMatchObject({ description: description(fits) });
+      expect(keys).toEqual([service]);
+      const refused = await authorize(world({ baseRef: long, defaultBranch: long }).gh, repo, 1, { app: makeApp(origin, keys), keychainService: service });
+      expect(refused).toMatchObject({ ok: false, baseRef: long, baseSha: sha, items: [{
+        severity: "fail", rule: "base",
+        message: `the status description would be 141 characters, over GitHub's 140: base ref ${long} is too long to name with its commit`,
+      }] });
+      expect(requests).toHaveLength(3);
+      expect(keys).toEqual([service]);
+    });
+  });
 });

@@ -61,9 +61,10 @@ separation is a review practice, not a configuration setting.
 
 **Route**:
 The runtime, model and effort chosen for a **seat**, with who recommended and who confirmed it. A
-record carries what was requested and what was observed, with the observation's source when
-given; in v1.2 the source is required when the observed value is null. A record may name the
-next route.
+record carries what was requested and what was observed, with the observation's source. The v1.2
+schema requires the source when the observed value is null and lets it be left out otherwise;
+`check` fails an observed value with no source, or with the source `"not reported"`. A record may
+name the next route.
 
 **Lead**:
 The seat that writes the **briefs** and the **synthesis**.
@@ -94,6 +95,7 @@ what it ran, which commits it read and wrote, and what it found.
 
 **Record author**:
 A login whose comments may carry **seat records**. A record in anyone else's comment is ignored.
+A pass can name its own record authors, and then takes its record only from them.
 
 **Standing record**:
 The record that speaks for a pass now: its latest valid record, after any **re-read** or
@@ -106,8 +108,9 @@ output rather than exactly at it.
 
 **Correction**:
 An unmarked repeat of a pass at the same input and output commits, under schema v1.2, which
-replaces the **standing record** in its place. It is accepted only while no later configured pass
-has a record; after that, a repeat must be a **re-read**.
+replaces the **standing record** in its place and keeps every finding ID of that record. It is
+accepted only while no later configured pass has a record, or, when it corrects a **re-read**,
+while no later pass has recorded after that re-read; after that, a repeat must be a **re-read**.
 
 **SHA chain**:
 The line of commits a review's records describe. Each pass starts from the commit where the
@@ -193,7 +196,8 @@ and some merges from the base. The README gives the exact shapes. The commit sti
 at the new head.
 
 **Release block**:
-The paste-ready text, prepared for the reviewed head, that merges the pull request, tags the merge
-commit and pushes the tag, for the **maintainer** to run. It holds the merge to that head only if
-the repository's merge template includes the head.
+The paste-ready text, prepared for the reviewed head, that merges the pull request and creates
+the annotated tag on the merge commit in the merged repository, for the **maintainer** to run. It
+holds the merge to that head only if
+the repository's merge arguments include the head.
 _Avoid_: handoff block

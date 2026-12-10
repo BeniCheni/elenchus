@@ -1,10 +1,10 @@
 {
   "passes": [
     { "id": "0", "role": "brief the cold review", "seat": "PM", "seat_kind": "read-only", "coverage": false },
-    { "id": "1", "role": "cold review", "seat": "reviewer", "seat_kind": "writing", "coverage": true },
+    { "id": "1", "role": "cold review", "seat": "reviewer", "seat_kind": "writing", "coverage": "required" },
     { "id": "1.5", "role": "rebuttal brief", "seat": "PM", "seat_kind": "read-only", "coverage": false },
     { "id": "2", "role": "rebuttal", "seat": "builder", "seat_kind": "writing", "coverage": false },
-    { "id": "2.5", "role": "synthesis", "seat": "PM", "seat_kind": "read-only", "coverage": true },
+    { "id": "2.5", "role": "synthesis", "seat": "PM", "seat_kind": "read-only", "coverage": "required" },
     { "id": "3", "role": "adjudication", "seat": "Beni", "seat_kind": "none", "coverage": false },
     { "id": "exec", "role": "executor", "seat": "executor", "seat_kind": "writing", "coverage": false }
   ],
@@ -72,7 +72,7 @@
       "read_only_seat": false
     }
   },
-  "finding_flow": { "opens": "1", "carries": ["2", "2.5"], "ruling": "3" },
+  "finding_flow": { "opens": "1", "carries": ["2", "2.5"], "ruling": "3", "carry_every_id": true },
   "escalate_to": "Beni",
   "gate": {
     "context": "kickoff/360",
@@ -110,7 +110,7 @@
     "tag": "v{version}",
     "tag_message": "v{version} — {subject}",
     "merge_message": "v{version} — {subject}",
-    "merge_command": "gh pr merge {pr} --repo {repo} --squash --match-head-commit {head} --subject {merge_message} --body {merge_body}",
+    "merge_args": ["--squash", "--match-head-commit", "{head}", "--subject", "{merge_message}", "--body", "{merge_body}"],
     "green": ["npm run typecheck", "npm test", "npm run build"]
   }
 }

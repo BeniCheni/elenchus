@@ -5,9 +5,21 @@ import type { Config, GhComment, GhCompare, GhPull } from "../src/types.js";
 
 export type Node = { parents: string[]; author: string };
 
-export function kickoffConfig(): Config {
+/** examples/kickoff.elenchus.json as it is, with its opt-in record rules on. */
+export function exampleConfig(): Config {
   const file = new URL("../examples/kickoff.elenchus.json", import.meta.url);
   return parseConfig(JSON.parse(readFileSync(file, "utf8")) as unknown);
+}
+
+/**
+ * The example without its two opt-in record rules, required coverage and the carry of every
+ * finding id, which the records most of this suite posts predate. Each rule has its own tests.
+ */
+export function kickoffConfig(): Config {
+  const config = exampleConfig();
+  for (const pass of config.passes) if (pass.coverage === "required") pass.coverage = true;
+  if (config.finding_flow) delete config.finding_flow.carry_every_id;
+  return config;
 }
 
 export function replayConfig(): Config {

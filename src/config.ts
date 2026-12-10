@@ -1,4 +1,4 @@
-import type { Config, FindingFlow, GateConfig, HandoffConfig, InstallConfig, SeatKind, VendorConfig } from "./types.js";
+import type { Config, FindingFlow, GateConfig, HandoffConfig, InstallConfig, PassRoute, SeatKind, VendorConfig } from "./types.js";
 
 const SEAT_KINDS: readonly SeatKind[] = ["writing", "read-only", "none"];
 
@@ -11,18 +11,24 @@ export function parseConfig(value: unknown): Config {
     throw new Error("config.passes is missing");
   }
   const passes = raw.passes.map((entry, index) => {
-    const pass = fields(entry, `config.passes[${index}]`, unknownKeys, ["id", "role", "seat", "seat_kind", "coverage"]);
+    const pass = fields(entry, `config.passes[${index}]`, unknownKeys, ["id", "role", "seat", "seat_kind", "coverage", "record_authors", "route"]);
     if (typeof pass.id !== "string" || pass.id.length === 0 || typeof pass.role !== "string" || typeof pass.seat !== "string") {
       throw new Error(`config.passes[${index}] needs id, role and seat`);
     }
     const seatKind = optionalSeatKind(pass.seat_kind, `config.passes[${index}].seat_kind`);
-    const coverage = optionalBoolean(pass.coverage, `config.passes[${index}].coverage`);
+    const coverage = pass.coverage === "required"
+      ? "required" as const
+      : optionalBoolean(pass.coverage, `config.passes[${index}].coverage`, ' or "required"');
     return {
       id: pass.id,
       role: pass.role,
       seat: pass.seat,
       ...(seatKind !== undefined ? { seat_kind: seatKind } : {}),
       ...(coverage !== undefined ? { coverage } : {}),
+      ...(pass.record_authors !== undefined
+        ? { record_authors: namedList(pass.record_authors, `config.passes[${index}].record_authors`, "login") }
+        : {}),
+      ...(pass.route !== undefined ? { route: parseRoute(pass.route, `config.passes[${index}].route`, unknownKeys) } : {}),
     };
   });
   if (new Set(passes.map((pass) => pass.id)).size !== passes.length) {
@@ -34,6 +40,7 @@ export function parseConfig(value: unknown): Config {
   if (!Array.isArray(raw.record_authors) || raw.record_authors.some((login) => typeof login !== "string")) {
     throw new Error("config.record_authors must list the GitHub logins whose comments may carry records");
   }
+  refuseBlank(raw.record_authors as string[], "config.record_authors", "login");
   if (!raw.vendors || typeof raw.vendors !== "object") throw new Error("config.vendors is missing");
   const vendors = Object.fromEntries(Object.entries(object(raw.vendors, "config.vendors"))
     .map(([name, entry]) => [name, parseVendor(name, entry, unknownKeys)]));
@@ -55,9 +62,31 @@ export function parseConfig(value: unknown): Config {
   return config;
 }
 
+function parseRoute(value: unknown, label: string, unknownKeys: string[]): PassRoute {
+  const raw = fields(value, label, unknownKeys, ["runtimes", "models", "efforts"]);
+  const route: PassRoute = {};
+  for (const key of ["runtimes", "models", "efforts"] as const) {
+    if (raw[key] !== undefined) route[key] = namedList(raw[key], `${label}.${key}`, "value");
+  }
+  if (Object.keys(route).length === 0) throw new Error(`${label} must name runtimes, models or efforts`);
+  return route;
+}
+
+function namedList(value: unknown, label: string, item: string): string[] {
+  const list = stringList(value, label);
+  if (list.length === 0) throw new Error(`${label} must name at least one ${item}`);
+  refuseBlank(list, label, item);
+  return list;
+}
+
+/** An entry of nothing but spaces names no login and no value; it could only ever match an account GitHub did not name. */
+function refuseBlank(list: string[], label: string, item: string): void {
+  if (list.some((entry) => entry.trim() === "")) throw new Error(`${label} must not name a blank ${item}`);
+}
+
 function parseFindingFlow(value: unknown, passIds: string[], unknownKeys: string[]): FindingFlow {
   const label = "config.finding_flow";
-  const raw = fields(value, label, unknownKeys, ["opens", "carries", "ruling"]);
+  const raw = fields(value, label, unknownKeys, ["opens", "carries", "ruling", "carry_every_id"]);
   const opens = configuredPass(raw.opens, `${label}.opens`, passIds);
   const carries = stringList(raw.carries, `${label}.carries`)
     .map((id) => configuredPass(id, `${label}.carries`, passIds));
@@ -67,7 +96,12 @@ function parseFindingFlow(value: unknown, passIds: string[], unknownKeys: string
   if (ordered.some((id, i) => i > 0 && passIds.indexOf(id) <= passIds.indexOf(ordered[i - 1]!))) {
     throw new Error(`${label} passes must follow config.passes order`);
   }
-  return { opens, carries, ...(ruling !== undefined ? { ruling } : {}) };
+  const everyId = optionalBoolean(raw.carry_every_id, `${label}.carry_every_id`);
+  return {
+    opens, carries,
+    ...(ruling !== undefined ? { ruling } : {}),
+    ...(everyId !== undefined ? { carry_every_id: everyId } : {}),
+  };
 }
 
 function parseGate(value: unknown, passIds: string[], unknownKeys: string[]): GateConfig {
@@ -85,7 +119,7 @@ function parseGate(value: unknown, passIds: string[], unknownKeys: string[]): Ga
     };
   });
   const blockingUnverified = stringList(raw.blocking_unverified, `${label}.blocking_unverified`).map((rule) => {
-    if (rule !== "coverage" && rule !== "route") throw new Error(`${label}.blocking_unverified has unknown rule ${rule}`);
+    if (rule !== "coverage" && rule !== "route" && rule !== "model" && rule !== "effort") throw new Error(`${label}.blocking_unverified has unknown rule ${rule}`);
     return rule;
   });
   const changes = raw.allowed_changes === undefined
@@ -168,9 +202,9 @@ function parseVendor(name: string, value: unknown, unknownKeys: string[]): Vendo
   };
 }
 
-function optionalBoolean(value: unknown, label: string): boolean | undefined {
+function optionalBoolean(value: unknown, label: string, alternative = ""): boolean | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "boolean") throw new Error(`${label} must be a boolean`);
+  if (typeof value !== "boolean") throw new Error(`${label} must be a boolean${alternative}`);
   return value;
 }
 
@@ -201,7 +235,7 @@ function parseInstalls(value: unknown, unknownKeys: string[]): InstallConfig[] {
 
 function parseHandoff(value: unknown, unknownKeys: string[]): HandoffConfig {
   const raw = fields(value, "config.handoff", unknownKeys, [
-    "version_file", "changelog", "section_heading", "tag", "tag_message", "merge_message", "merge_command", "green",
+    "version_file", "changelog", "section_heading", "tag", "tag_message", "merge_message", "merge_command", "merge_args", "green",
   ]);
   const stringField = (key: string) => {
     const field = raw[key];
@@ -215,7 +249,8 @@ function parseHandoff(value: unknown, unknownKeys: string[]): HandoffConfig {
     tag: stringField("tag"),
     tag_message: stringField("tag_message"),
     merge_message: stringField("merge_message"),
-    merge_command: stringField("merge_command"),
+    ...(raw.merge_args === undefined ? {} : { merge_args: stringList(raw.merge_args, "config.handoff.merge_args") }),
+    ...(raw.merge_command === undefined ? {} : { merge_command: stringField("merge_command") }),
     green: stringList(raw.green, "config.handoff.green"),
   };
 }
@@ -230,6 +265,16 @@ function stringList(value: unknown, label: string): string[] {
 function stringMap(value: unknown, label: string): Record<string, string[]> {
   return Object.fromEntries(Object.entries(object(value, label))
     .map(([key, entry]) => [key, stringList(entry, `${label}.${key}`)]));
+}
+
+/**
+ * The gate context a configuration file names, held to what parseConfig asks of it; undefined
+ * when the file configures no gate. For a reader that wants that one field of another branch's file.
+ */
+export function gateContext(value: unknown): string | undefined {
+  const raw = object(value, "config");
+  if (raw.gate === undefined) return undefined;
+  return nonemptyString(object(raw.gate, "config.gate").context, "config.gate.context");
 }
 
 export function vendorForRuntime(config: Config, runtime: string): { name: string; vendor: VendorConfig } | null {

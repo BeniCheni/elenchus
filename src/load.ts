@@ -22,22 +22,38 @@ import type {
   Unreadable,
 } from "./types.js";
 
+/** Thrown before any configuration is read, when the pull request's base is not the one the caller serves. */
+export class UnservedBaseError extends Error {
+  constructor(readonly ref: string) {
+    super(`pull request base ${ref} is not served`);
+  }
+}
+
 export async function loadReview(
   gh: GhClient,
   repo: string,
   pr: number,
   configOverride?: Config,
-  options: { ranges?: boolean; gateStatus?: boolean } = {},
+  options: {
+    ranges?: boolean;
+    gateStatus?: boolean;
+    /** The one base ref this read serves: a pull request against another stops before its configuration is read. */
+    servedBase?: string;
+  } = {},
 ): Promise<ReviewState> {
   const pull = (await gh.get(`/repos/${repo}/pulls/${pr}`)) as GhPull;
   if (pull.number !== pr) throw new Error(`GitHub returned pull request ${pull.number} for ${pr}`);
-  const [baseSha, comments] = await Promise.all([
+  if (options.servedBase !== undefined && pull.base.ref !== options.servedBase) throw new UnservedBaseError(pull.base.ref);
+  const [{ sha: baseSha, fromMerge }, comments] = await Promise.all([
     reviewBase(gh, repo, pull),
     gh.get(`/repos/${repo}/issues/${pr}/comments?per_page=100`, { paginate: true }) as Promise<GhComment[]>,
   ]);
   const config = configOverride ?? await readConfig(gh, repo, baseSha).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`configuration: base ${pull.base.ref} ${baseSha}\n${message}`);
+    const merged = fromMerge
+      ? `\nthis pull request is merged, so its configuration is read from its merge commit's first parent, ${baseSha}; status and check read another with --config <file>`
+      : "";
+    throw new Error(`configuration: base ${pull.base.ref} ${baseSha}\n${message}${merged}`);
   });
   const known = new Set(config.passes.map((pass) => pass.id));
   const { attempts, notices, unreadable } = parseAttempts(comments, config, known);
@@ -74,20 +90,22 @@ export async function loadReview(
     notices: [...(config.unknownKeys ?? []).map((key) => ({ rule: "config", message: `unknown key ${key}` })), ...notices],
     unreadable: listedUnreadable(unreadable, compared.passes),
     inProgressPass: compared.inProgressPass,
+    headPast: compared.headPast,
   };
 }
 
-async function reviewBase(gh: GhClient, repo: string, pull: GhPull): Promise<string> {
+async function reviewBase(gh: GhClient, repo: string, pull: GhPull): Promise<{ sha: string; fromMerge: boolean }> {
   if (pull.merged) {
-    if (!pull.merge_commit_sha) return pull.base.sha;
+    if (!pull.merge_commit_sha) return { sha: pull.base.sha, fromMerge: false };
     const merge = await gh.get(`/repos/${repo}/commits/${encodeURIComponent(pull.merge_commit_sha)}`) as {
       parents?: { sha: string }[];
     };
-    return merge.parents?.[0]?.sha ?? pull.base.sha;
+    const parent = merge.parents?.[0]?.sha;
+    return parent ? { sha: parent, fromMerge: true } : { sha: pull.base.sha, fromMerge: false };
   }
   const ref = encodeURIComponent(`heads/${pull.base.ref}`);
   const tip = await gh.get(`/repos/${repo}/commits/${ref}`) as { sha: string };
-  return tip.sha;
+  return { sha: tip.sha, fromMerge: false };
 }
 
 async function readConfig(gh: GhClient, repo: string, ref: string): Promise<Config> {
@@ -114,17 +132,26 @@ function parseAttempts(
   const passOrder = new Map(config.passes.map(({ id }, index) => [id, index]));
   const attempts: Attempt[] = [];
   const latestByPass = new Map<string, RecordedPosting>();
+  // The posting that opened each pass's standing slot: a correction keeps the slot it replaces.
+  const slotByPass = new Map<string, RecordedPosting>();
   const notices: Notice[] = [];
   const unreadable: UnreadableEvent[] = [];
+  // A pass that names its own logins is held to them; every other pass to the top-level list.
+  const posters = new Set([...config.record_authors, ...config.passes.flatMap((pass) => pass.record_authors ?? [])]);
+  const mayPost = (login: string, pass: string) =>
+    (config.passes.find(({ id }) => id === pass)?.record_authors ?? config.record_authors).includes(login);
+  const ignore = (comment: GhComment, login: string, pass?: string) => notices.push({
+    rule: "record_authors",
+    commentUrl: comment.html_url,
+    message: `comment by ${login || "unknown"} ignored for ${pass === undefined ? "" : `pass ${pass} `}records`,
+  });
   for (const comment of ordered) {
     const login = comment.user?.login ?? "";
     const body = comment.body ?? "";
-    if (!config.record_authors.includes(login)) {
-      if (hasJsonFence(body)) notices.push({
-        rule: "record_authors",
-        commentUrl: comment.html_url,
-        message: `comment by ${login || "unknown"} ignored for records`,
-      });
+    // A comment whose poster GitHub does not name has the login "", which is no one's: it is
+    // ignored here, before any list is asked whether it holds that login.
+    if (login === "" || !posters.has(login)) {
+      if (hasJsonFence(body)) ignore(comment, login);
       continue;
     }
     const raw = extractRecord(body);
@@ -144,7 +171,8 @@ function parseAttempts(
       const reason = `invalid JSON: ${message}`;
       const guessed = guessPass(raw);
       if (guessed !== null && known.has(guessed)) {
-        attempts.push(failedAttempt(comment, guessed, reason));
+        if (mayPost(login, guessed)) attempts.push(failedAttempt(comment, guessed, reason));
+        else ignore(comment, login, guessed);
       } else {
         countUnreadable(unreadable, attempts, config, comment, reason);
       }
@@ -161,6 +189,10 @@ function parseAttempts(
     const result = validateSeatRecord(value);
     const pass = passField(value);
     if (pass !== null && (known.has(pass) || result.ok)) {
+      if (!mayPost(login, pass)) {
+        ignore(comment, login, pass);
+        continue;
+      }
       const record = result.ok ? result.record : null;
       const prior = latestByPass.get(pass);
       let reason = record ? rereadError(record, prior?.record) : (result.ok ? null : result.reason);
@@ -168,12 +200,23 @@ function parseAttempts(
         usesCurrentSchema(record, prior.record) && sameRange(record, prior.record)
         ? prior.id : undefined;
       const position = passOrder.get(pass);
+      const slot = slotByPass.get(pass);
+      // A re-read's slot opens after the earlier rounds, so only what later passes
+      // recorded after that re-read holds its correction back.
       if (replaces !== undefined && position !== undefined &&
-          [...latestByPass.keys()].some((id) => (passOrder.get(id) ?? -1) > position)) {
+          [...latestByPass].some(([id, later]) => (passOrder.get(id) ?? -1) > position &&
+            (!slot?.record.reread || postingOrder(later, slot) > 0))) {
         reason = "a repeat after a later pass has recorded must be marked as a re-read";
       }
+      if (record && prior && replaces !== undefined && reason === null) {
+        const kept = new Set(record.findings.map(({ id }) => id));
+        const dropped = [...new Set(prior.record.findings.map(({ id }) => id))].filter((id) => !kept.has(id));
+        if (dropped.length) reason = `a replacement must keep finding ${dropped.join(", ")} of comment ${prior.id}`;
+      }
       if (record && reason === null) {
-        latestByPass.set(pass, { record, id: comment.id, createdAt: comment.created_at, commentUrl: comment.html_url });
+        const posting = { record, id: comment.id, createdAt: comment.created_at, commentUrl: comment.html_url };
+        latestByPass.set(pass, posting);
+        if (replaces === undefined) slotByPass.set(pass, posting);
         if (replaces !== undefined) notices.push({
           rule: "record replacement",
           message: `pass ${pass} comment ${comment.id} replaces comment ${replaces} at the same SHAs`,
@@ -251,7 +294,9 @@ function countUnreadable(
   comment: GhComment,
   reason: string,
 ): void {
-  const target = config.passes.find((pass) => !attempts.some((attempt) => attempt.pass === pass.id && attempt.valid))?.id ?? null;
+  const open = config.passes.find((pass) => !attempts.some((attempt) => attempt.pass === pass.id && attempt.valid));
+  // A record that names no pass counts against the first open pass only when its poster may post that pass.
+  const target = open && (open.record_authors ?? config.record_authors).includes(comment.user?.login ?? "") ? open.id : null;
   unreadable.push({ commentUrl: comment.html_url, reason, target });
   if (target === null) return;
   attempts.push(failedAttempt(comment, target, reason));
@@ -360,17 +405,24 @@ function reviewCompare(gh: GhClient, repo: string, head: string, boundary?: stri
     const key = paginate ? `${spec}?per_page=100` : spec;
     const hit = cache.get(`${spec}?per_page=100`) ?? cache.get(key);
     if (hit) return hit;
-    const singlePage = reviewedRange ? cache.get(spec) : undefined;
-    if (singlePage?.commits && singlePage.total_commits === singlePage.commits.length) return singlePage;
-    try {
-      const value = (await gh.get(`/repos/${repo}/compare/${key}`, paginate ? { paginate: true } : undefined)) as GhCompare;
-      cache.set(key, value);
-      return value;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (message.includes("Not Found") || message.includes("No common ancestor")) throw new UnresolvedSha(spec);
-      throw error;
+    const read = async (path: string, pages: boolean): Promise<GhCompare> => {
+      try {
+        const value = (await gh.get(`/repos/${repo}/compare/${path}`, pages ? { paginate: true } : undefined)) as GhCompare;
+        cache.set(path, value);
+        return value;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("Not Found") || message.includes("No common ancestor")) throw new UnresolvedSha(spec);
+        throw error;
+      }
+    };
+    if (reviewedRange && paginate) {
+      // The reviewed range is read as one page first, whichever command asks: a page that lists
+      // every commit is the whole answer, and only one that does not is read again in pages.
+      const singlePage = cache.get(spec) ?? await read(spec, false);
+      if (singlePage.commits && singlePage.total_commits === singlePage.commits.length) return singlePage;
     }
+    return read(key, paginate);
   };
 }
 
@@ -383,7 +435,7 @@ async function attachGit(
   config: Config,
   compare: CompareCommits,
   options: { ranges: boolean; merged: boolean },
-): Promise<{ passes: PassState[]; inProgressPass: string | null }> {
+): Promise<{ passes: PassState[]; inProgressPass: string | null; headPast: ReviewState["headPast"] }> {
   const isAncestorOrEqual = async (ancestor: string, descendant: string): Promise<boolean> => {
     if (sameSha(ancestor, descendant)) return true;
     const result = await compare(ancestor, descendant);
@@ -399,7 +451,7 @@ async function attachGit(
     }
     const record = pass.outcome.record;
     const wantsManifest = record.coverage !== undefined && (
-      config.passes.find((item) => item.id === pass.id)?.coverage === true ||
+      Boolean(config.passes.find((item) => item.id === pass.id)?.coverage) ||
       record.coverage.reviewed_paths !== undefined
     );
     try {
@@ -425,15 +477,27 @@ async function attachGit(
 
   const firstGap = next.find((pass) => pass.outcome.kind !== "recorded");
   let inProgressPass: string | null = null;
+  let headPast: ReviewState["headPast"] = null;
   if (!options.merged && firstGap?.outcome.kind === "absent") {
     const index = next.indexOf(firstGap);
-    const previous = index > 0 ? next[index - 1] : undefined;
+    const kind = config.passes.find(({ id }) => id === firstGap.id)?.seat_kind;
+    const writes = kind !== "read-only" && kind !== "none";
+    // Commits ahead of a pass that writes are that pass at work. Ahead of one that does
+    // not, they are in no record: the last record's output is what the head has passed.
+    // Where a reviewed boundary stands, the head rule judges the commits after it instead.
+    const last = writes ? undefined : rereadBoundary(config, next) ? undefined : timeline.at(-1)?.record;
+    const previous = writes
+      ? (index > 0 ? next[index - 1] : undefined)
+      : next.find(({ id }) => id === last?.pass);
     if (previous?.outcome.kind === "recorded") {
-      const output = previous.outcome.record.output_sha;
+      const output = last?.output_sha ?? previous.outcome.record.output_sha;
       if (!sameSha(output, head)) {
         try {
           const result = await compare(output, head);
-          if (result.status === "ahead") inProgressPass = firstGap.id;
+          if (result.status === "ahead") {
+            if (writes) inProgressPass = firstGap.id;
+            else headPast = { pass: previous.id, output, next: firstGap.id };
+          }
         } catch (error) {
           if (!(error instanceof UnresolvedSha)) throw error;
           const at = next.indexOf(previous);
@@ -443,7 +507,7 @@ async function attachGit(
       }
     }
   }
-  return { passes: next, inProgressPass };
+  return { passes: next, inProgressPass, headPast };
 }
 
 async function rereadChainError(

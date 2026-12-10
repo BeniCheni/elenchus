@@ -66,9 +66,18 @@ export type PassConfig = {
   role: string;
   seat: string;
   seat_kind?: SeatKind;
-  /** When true, check compares the record's coverage with the manifest at input_sha. */
-  coverage?: boolean;
+  /**
+   * When set, check compares the record's coverage with the manifest at input_sha.
+   * A record that reports none is UNVERIFIED under `true` and fails under `"required"`.
+   */
+  coverage?: boolean | "required";
+  /** GitHub logins whose comments count as this pass's record. Absent: the top-level `record_authors`. */
+  record_authors?: string[];
+  /** What this pass's record must name as its runtime and as its requested model and effort. */
+  route?: PassRoute;
 };
+
+export type PassRoute = { runtimes?: string[]; models?: string[]; efforts?: string[] };
 
 export type InstallConfig = { dir: string; lockfile: string };
 
@@ -83,8 +92,14 @@ export type HandoffConfig = {
   tag_message: string;
   /** Squash subject, with `{subject}` filled. */
   merge_message: string;
-  /** Shell command with a required `{merge_body}` and optional substitutions including `{pr}` and `{merge_message}`. */
-  merge_command: string;
+  /**
+   * The words that follow `gh pr merge <pr> --repo <repo>`, which handoff writes itself: one argument to an
+   * entry, with a required `{merge_body}` and optional substitutions including `{merge_message}` and `{head}`.
+   * Required by handoff alone.
+   */
+  merge_args?: string[];
+  /** The shell template earlier versions read. Still parsed, so an older file loads; handoff refuses it. */
+  merge_command?: string;
   green: string[];
 };
 
@@ -103,6 +118,11 @@ export type FindingFlow = {
   opens: string;
   carries: string[];
   ruling?: string;
+  /**
+   * When true, each standing record of a carrying pass and of the ruling repeats every
+   * finding id in every record posted before it, whichever pass posted it.
+   */
+  carry_every_id?: boolean;
 };
 
 export type RequiredCheck = { name: string; app_id?: number };
@@ -117,7 +137,8 @@ export type GateConfig = {
   context: string;
   app_id?: number;
   required_checks: RequiredCheck[];
-  blocking_unverified: ("coverage" | "route")[];
+  /** `route` blocks on every unreported route value; `model` and `effort` block on that value alone. */
+  blocking_unverified: ("coverage" | "route" | "model" | "effort")[];
   allowed_changes?: AllowedChanges;
 };
 
@@ -125,7 +146,7 @@ export type Config = {
   passes: PassConfig[];
   vendors: Record<string, VendorConfig>;
   retry_cap: number;
-  /** GitHub logins whose comments may carry seat records. */
+  /** GitHub logins whose comments may carry seat records, for every pass that names none of its own. */
   record_authors: string[];
   /** Neutral command prefixes prep renders into each vendor's deny profile. */
   forbidden?: string[];
@@ -262,6 +283,11 @@ export type ReviewState = {
   notices: Notice[];
   unreadable: Unreadable[];
   inProgressPass: string | null;
+  /**
+   * Set when the head is past the last record's output_sha while the next pass, which has
+   * no record, does not write, and no reviewed boundary is configured to judge the commits.
+   */
+  headPast: { pass: string; output: string; next: string } | null;
 };
 
 export type StatusPass = {
@@ -309,4 +335,6 @@ export type CheckItem = {
   finding?: string;
   comment?: string;
   message: string;
+  /** On an UNVERIFIED route item: the value the record did not report. Not printed. */
+  field?: "model" | "effort";
 };

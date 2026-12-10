@@ -20,6 +20,8 @@ type AuthorizationTarget = StatusTarget & {
   appId: number;
   sha: string;
   keychainService: string;
+  /** The status's description: it names the base ref and the commit the configuration was read from. */
+  description: string;
 };
 
 const SHA = /^[0-9a-f]{40}$/i;
@@ -79,7 +81,7 @@ export class AppStatusClient {
       body: {
         state: "success",
         context: target.context,
-        description: "Review complete at this commit",
+        description: target.description,
         target_url: pullUrl(target),
       },
     }, target);

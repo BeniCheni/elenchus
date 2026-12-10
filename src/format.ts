@@ -51,3 +51,14 @@ function formatItem(item: CheckItem): string {
   parts.push(item.message);
   return parts.join(" ");
 }
+
+/** An error as the operator reads it: its message, then each cause's, so a failed read's 403 or 404 shows. */
+export function formatError(error: unknown): string {
+  const lines: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; current !== undefined && depth < 8; depth += 1) {
+    lines.push(current instanceof Error ? current.message : String(current));
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return lines.join("\ncaused by: ");
+}

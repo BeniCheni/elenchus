@@ -113,7 +113,8 @@ describe("status and check", () => {
   ] as const)("checks pass %s on %s, %s at %s", async (pass, runtime, model, effort, allowed) => {
     const record = seat({
       pass, runtime, schema_version: "1.2",
-      model: { requested: model, observed: model }, effort: { requested: effort, observed: effort },
+      model: { requested: model, observed: model, source: "test" },
+      effort: { requested: effort, observed: effort, source: "test" },
     });
     const { state } = await review([comment(1, fenced(record), "2026-11-14T00:00:01Z")]);
     expect(state.passes.find(({ id }) => id === pass)?.outcome).toMatchObject({ kind: "recorded", record });
@@ -528,8 +529,13 @@ describe("v1.2 passes and re-reads", () => {
     const reread = await verify([
       corrected, modern("finish", A), modern("cold", B, { reread: true }), modern("cold", B),
     ]);
-    expect(reread.check).toContain("a repeat after a later pass has recorded must be marked as a re-read");
-    expect(reread.status).toContain("issuecomment-3");
+    expect(reread.check).toBe("NOTICE record replacement pass cold comment 4 replaces comment 3 at the same SHAs\n");
+    expect(reread.status).toContain("issuecomment-4");
+    const afterLaterPass = await verify([
+      corrected, modern("finish", A), modern("cold", B, { reread: true }), modern("finish", B, { reread: true }), modern("cold", B),
+    ]);
+    expect(afterLaterPass.check).toContain("a repeat after a later pass has recorded must be marked as a re-read");
+    expect(afterLaterPass.status).toContain("issuecomment-3");
     const outOfOrder = await verify([modern("finish", A), corrected, modern("finish", A)], A);
     expect(outOfOrder.check).toMatch(/FAIL sequence pass finish/);
     expect(outOfOrder.check).toContain("NOTICE record replacement pass finish comment 3 replaces comment 1");
@@ -563,8 +569,8 @@ it("requires a matching model and effort to be listed in the vendor table", asyn
   const unlisted = [
     comment(1, fenced(seat({
       pass: "0",
-      model: { requested: "unlisted", observed: "unlisted" },
-      effort: { requested: "unlisted", observed: "unlisted" },
+      model: { requested: "unlisted", observed: "unlisted", source: "test" },
+      effort: { requested: "unlisted", observed: "unlisted", source: "test" },
     })), "2026-11-14T00:00:01Z"),
   ];
   const { check } = await review(unlisted);
