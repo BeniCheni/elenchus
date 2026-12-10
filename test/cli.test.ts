@@ -112,6 +112,8 @@ function authorizeCli(options: {
   defaultContext?: string;
   /** The default branch's .elenchus.json is not JSON. */
   defaultBroken?: boolean;
+  /** GitHub answers nothing for the list of the default branch's files, which the stub turns into gh's 404 line. */
+  defaultUnlisted?: boolean;
 } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "elenchus-cli-authorize-"));
   const fixtures = path.join(dir, "fixtures");
@@ -137,6 +139,10 @@ function authorizeCli(options: {
   if (options.defaultBranch && options.defaultBranch !== "trunk") {
     const tip = "4".repeat(40);
     write(`/repos/BeniCheni/elenchus/commits/${encodeURIComponent(`heads/${options.defaultBranch}`)}`, { sha: tip });
+    if (!options.defaultUnlisted) write(`/repos/BeniCheni/elenchus/git/trees/${tip}`, {
+      sha: tip, truncated: false,
+      tree: options.defaultContext || options.defaultBroken ? [{ path: ".elenchus.json", mode: "100644", type: "blob", sha: "5".repeat(40) }] : [],
+    });
     if (options.defaultContext || options.defaultBroken) write(`/repos/BeniCheni/elenchus/contents/.elenchus.json?ref=${tip}`, {
       content: Buffer.from(options.defaultBroken ? "{ not json" : JSON.stringify({ gate: { context: options.defaultContext } })).toString("base64"),
     });
@@ -231,6 +237,13 @@ it("authorize serves a base that is not the default branch only with --base (13)
   expect(broken.stderr).toMatch(new RegExp(
     `^cannot read the default branch main's \\.elenchus\\.json at ${"4".repeat(40)} to compare gate contexts\ncaused by: .*JSON`,
   ));
+  // A read that fails with gh's own 404 line is a failed read, not a missing file: nothing would be posted.
+  const unlisted = authorizeCli({ defaultBranch: "main", defaultUnlisted: true, flags: ["--base", "trunk"] });
+  expect(unlisted.status, unlisted.stdout).toBe(2);
+  expect(unlisted.stderr).toBe(
+    `cannot read the default branch main's .elenchus.json at ${"4".repeat(40)} to compare gate contexts\ncaused by: gh: Not Found (HTTP 404)\n`,
+  );
+  expect(unlisted.stdout).not.toContain("would post");
   const other = authorizeCli({ flags: ["--base", "main"] });
   expect(other.status, other.stderr).toBe(1);
   expect(other.stdout).toBe("FAIL base pull request 1's base is trunk, not main, the base --base names\n");

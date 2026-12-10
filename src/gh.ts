@@ -86,12 +86,6 @@ function combinePages(value: unknown, apiPath: string): unknown {
   return { ...value[0], [key]: value.flatMap((page) => page[key]) };
 }
 
-/** The HTTP status gh reports for a failed call, as in "gh: Not Found (HTTP 404)"; null when the failure names none. */
-export function httpStatus(error: unknown): number | null {
-  const status = (error instanceof Error ? error.message : String(error)).match(/\(HTTP (\d{3})\)/)?.[1];
-  return status === undefined ? null : Number(status);
-}
-
 export function recordingGh(inner: GhClient, dir: string): GhClient {
   mkdirSync(dir, { recursive: true });
   return {

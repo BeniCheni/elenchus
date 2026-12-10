@@ -1,6 +1,6 @@
 import { AppStatusClient } from "./app-status.js";
 import { checkHead } from "./gate-review.js";
-import { httpStatus, type GhClient } from "./gh.js";
+import type { GhClient } from "./gh.js";
 import { gateContext } from "./config.js";
 import { loadReview, UnservedBaseError } from "./load.js";
 import { buildCheck } from "./report.js";
@@ -139,21 +139,22 @@ async function compareContexts(
 ): Promise<CheckItem> {
   const { sha } = await gh.get(`/repos/${repo}/commits/${encodeURIComponent(`heads/${defaultBranch}`)}`) as { sha: string };
   const where = `the default branch ${defaultBranch}'s .elenchus.json at ${sha}`;
-  let file: GhContent;
+  // Whether the file is there is read from the commit's own list of files, never from a failed
+  // read: gh prints "Not Found (HTTP 404)" for a response of another status whose body is shaped
+  // for it. A file with no gate has no context to compare. A list that is not whole, a file that
+  // is listed and cannot be read, and a gate that cannot be read as one each stop the comparison.
+  let theirs: string | undefined;
   try {
-    file = await gh.get(`/repos/${repo}/contents/.elenchus.json?ref=${encodeURIComponent(sha)}`) as GhContent;
-  } catch (error) {
-    // Only GitHub's 404 says the file is not there. Any other failure leaves the question open.
-    if (httpStatus(error) !== 404) throw new Error(`cannot read ${where} to compare gate contexts`, { cause: error });
-    return {
+    const root = await gh.get(`/repos/${repo}/git/trees/${sha}`) as { tree?: unknown; truncated?: unknown } | null;
+    const names = Array.isArray(root?.tree) ? root.tree.map((entry: { path?: unknown } | null) => entry?.path) : null;
+    if (!names || root?.truncated !== false || names.some((name) => typeof name !== "string")) {
+      throw new Error("GitHub returned no whole list of the commit's files");
+    }
+    if (!names.includes(".elenchus.json")) return {
       severity: "notice", rule: "base",
       message: `the default branch ${defaultBranch} has no .elenchus.json at ${sha}, so no gate context was compared with ${context}`,
     };
-  }
-  // A file with no gate has no context to compare. A gate that is there and cannot be read as
-  // one is not that: it stops the comparison, as it would stop authorize on that branch.
-  let theirs: string | undefined;
-  try {
+    const file = await gh.get(`/repos/${repo}/contents/.elenchus.json?ref=${encodeURIComponent(sha)}`) as GhContent;
     if (!file.content) throw new Error("GitHub returned no content");
     theirs = gateContext(JSON.parse(Buffer.from(file.content, "base64").toString("utf8")) as unknown);
   } catch (error) {

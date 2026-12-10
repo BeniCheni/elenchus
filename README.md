@@ -119,8 +119,10 @@ a pull request against any base but the named one is refused. A ruleset matches 
 its context alone, so a named base must not post the default branch's: `authorize` reads the
 default branch's `.elenchus.json` at its tip and refuses when its `gate.context` is the named
 base's, compared without regard to case as GitHub compares contexts, and says in a notice which contexts it compared, or that the default branch has none.
-Only GitHub's 404 for that file, or a file with no `gate`, counts as none: any other failed read, and a
-`gate` whose `context` is not a non-empty string, stops `authorize` with exit 2 and the cause.
+It reads whether the file is there from the tip's own list of files, never from a failed read, since `gh` can print
+`Not Found (HTTP 404)` for a response of another status. Only a whole list that does not name the file, or a file with
+no `gate`, counts as none: a failed read of the list or of the file, whatever status and words come with it, a list
+GitHub cut short, and a `gate` whose `context` is not a non-empty string each stop `authorize` with exit 2 and the cause.
 A ruleset on any other branch that requires the same context is not compared; give each base
 the operator serves a context of its own. The configuration is read at
 that base's tip when `authorize` runs. Its first line, `configuration: base <ref> <sha>`,

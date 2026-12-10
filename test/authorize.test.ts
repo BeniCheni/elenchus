@@ -48,6 +48,8 @@ function world(options: {
   defaultBranch?: string;
   /** The default branch's own .elenchus.json, read when another base is served: its object, absent, or a failed read. */
   defaultConfig?: Record<string, unknown> | "absent" | Error;
+  /** What GitHub answers for the list of files at the default branch's tip, in place of one that follows defaultConfig. */
+  defaultTree?: unknown;
   configure?: (config: Config) => void;
 } = {}) {
   const configured = kickoffConfig();
@@ -78,9 +80,15 @@ function world(options: {
       if (path === `${root}/pulls/1`) return pull;
       if (path === `${root}/commits/${encodeURIComponent(`heads/${baseRef}`)}`) return { sha: baseSha };
       if (path === `${root}/commits/${encodeURIComponent(`heads/${options.defaultBranch ?? "trunk"}`)}`) return { sha: defaultTip };
+      if (path === `${root}/git/trees/${defaultTip}`) {
+        if (options.defaultTree instanceof Error) throw options.defaultTree;
+        if ("defaultTree" in options) return options.defaultTree;
+        const entry = (name: string) => ({ path: name, mode: "100644", type: "blob", sha: "e".repeat(40) });
+        return { sha: defaultTip, truncated: false, tree: [entry("README.md"), ...(options.defaultConfig === "absent" ? [] : [entry(".elenchus.json")])] };
+      }
       if (path === `${root}/contents/.elenchus.json?ref=${defaultTip}`) {
         const value = options.defaultConfig ?? { gate: { context: "trunk/360" } };
-        if (value === "absent") throw new Error('{"message":"Not Found","status":"404"}gh: Not Found (HTTP 404)');
+        if (value === "absent") throw new Error("gh: Not Found (HTTP 404)");
         if (value instanceof Error) throw value;
         return { content: Buffer.from(JSON.stringify(value)).toString("base64") };
       }
@@ -1226,6 +1234,7 @@ describe("13: no pull request chooses the configuration its status rests on by c
       }] });
       expect(calls).toContain(`/repos/${repo}`);
       expect(calls).toContain(`/repos/${repo}/contents/.elenchus.json?ref=${sha}`);
+      expect(calls).toContain(`/repos/${repo}/git/trees/${defaultTip}`);
       expect(calls).toContain(`/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`);
       expect(JSON.parse(requests[2]!.body)).toEqual({
         state: "success", context: "kickoff/360", description: description("replay/main"),
@@ -1250,8 +1259,9 @@ describe("13: no pull request chooses the configuration its status rests on by c
       expect(result).toEqual({ ...refusal(
         `the default branch trunk's .elenchus.json at ${defaultTip} posts the gate context kickoff/360 too, so a status for base replay/main would satisfy a check trunk requires; give replay/main its own context`,
       ), baseRef: "replay/main", baseSha: sha });
-      expect(calls.slice(-2)).toEqual([
-        `/repos/${repo}/commits/${encodeURIComponent("heads/trunk")}`, `/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`,
+      expect(calls.slice(-3)).toEqual([
+        `/repos/${repo}/commits/${encodeURIComponent("heads/trunk")}`, `/repos/${repo}/git/trees/${defaultTip}`,
+        `/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`,
       ]);
       expect(requests).toEqual([]);
       expect(keys).toEqual([]);
@@ -1266,13 +1276,16 @@ describe("13: no pull request chooses the configuration its status rests on by c
   });
 
   it("serves a named base with a notice when the default branch has no configuration, as the replay's main has none", async () => {
-    const { gh } = world({ baseRef: "replay/main", defaultBranch: "main", defaultConfig: "absent" });
+    const { gh, calls } = world({ baseRef: "replay/main", defaultBranch: "main", defaultConfig: "absent" });
     expect(await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" })).toEqual({
       ok: true, posted: false, head: sha, context: "kickoff/360", baseRef: "replay/main", baseSha: sha, items: [{
         severity: "notice", rule: "base",
         message: `the default branch main has no .elenchus.json at ${defaultTip}, so no gate context was compared with kickoff/360`,
       }],
     });
+    // The list of the tip's files said so. The file itself, which would answer 404, was never asked for.
+    expect(calls).toContain(`/repos/${repo}/git/trees/${defaultTip}`);
+    expect(calls).not.toContain(`/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`);
   });
 
   it("stops when the default branch's configuration cannot be read for the comparison", async () => {
@@ -1303,20 +1316,56 @@ describe("13: no pull request chooses the configuration its status rests on by c
     });
   });
 
-  it("reads a missing default-branch file from GitHub's 404 alone, whatever words come with it", async () => {
-    const read = (failure: string) => authorize(
-      world({ baseRef: "replay/main", defaultConfig: new Error(failure) }).gh, repo, 1, { dryRun: true, base: "replay/main" },
-    );
-    expect(await read("gh: Introuvable (HTTP 404)")).toMatchObject({ ok: true, items: [{
-      severity: "notice", rule: "base",
-      message: `the default branch trunk has no .elenchus.json at ${defaultTip}, so no gate context was compared with kickoff/360`,
-    }] });
-    // The words "Not Found" under another status, or under none, do not say the file is absent.
-    for (const failure of ["gh: Not Found (HTTP 502)", "Not Found"]) {
-      expect(formatError(await read(failure).catch((thrown: unknown) => thrown))).toBe(
-        `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts\ncaused by: ${failure}`,
-      );
-    }
+  const cannotRead = (cause: string) =>
+    `cannot read the default branch trunk's .elenchus.json at ${defaultTip} to compare gate contexts\ncaused by: ${cause}`;
+  const noConfiguration = { ok: true, posted: false, items: [{
+    severity: "notice", rule: "base",
+    message: `the default branch trunk has no .elenchus.json at ${defaultTip}, so no gate context was compared with kickoff/360`,
+  }] };
+
+  // gh 2.106.1 printed the first of these for a 502 whose body was {"message":"HTTP 404","errors":"Not Found"},
+  // and the second for a 502 whose message was "upstream diagnostic (HTTP 404)".
+  it.each([
+    "gh: Not Found (HTTP 404)",
+    "gh: upstream diagnostic (HTTP 404) (HTTP 502)",
+    "gh: Introuvable (HTTP 404)",
+    "gh: Not Found (HTTP 502)",
+    "Not Found",
+  ])("never takes a failed read for a missing default-branch file, whatever status and words it carries: %s", async (failure) => {
+    const read = (change: Parameters<typeof world>[0]) =>
+      authorize(world({ baseRef: "replay/main", ...change }).gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
+    // The list of the tip's files cannot be read.
+    expect(formatError(await read({ defaultTree: new Error(failure) }))).toBe(cannotRead(failure));
+    // The list names the file, and the file cannot be read.
+    expect(formatError(await read({ defaultConfig: new Error(failure) }))).toBe(cannotRead(failure));
+    // The control: the same world with a list that does not name the file is served, with the notice.
+    expect(await read({ defaultConfig: new Error(failure), defaultTree: { truncated: false, tree: [] } })).toMatchObject(noConfiguration);
+  });
+
+  it.each([
+    ["is cut short", { truncated: true, tree: [] }],
+    ["does not say whether it is whole", { tree: [] }],
+    ["holds no list", { truncated: false }],
+    ["holds an entry with no name", { truncated: false, tree: [{ path: "README.md" }, { mode: "100644" }] }],
+    ["holds an entry that is nothing", { truncated: false, tree: [null] }],
+    ["is nothing", null],
+  ])("stops when the list of the default branch's files %s", async (_, defaultTree) => {
+    const { gh, calls } = world({ baseRef: "replay/main", defaultConfig: "absent", defaultTree });
+    const error = await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
+    expect(formatError(error)).toBe(cannotRead("GitHub returned no whole list of the commit's files"));
+    expect(calls.at(-1)).toBe(`/repos/${repo}/git/trees/${defaultTip}`);
+  });
+
+  it("finds the file by its whole name at the root of the list", async () => {
+    const entry = (name: string) => ({ path: name, mode: "100644", type: "blob", sha: "e".repeat(40) });
+    const near = { truncated: false, tree: [entry(".elenchus.json.bak"), entry("elenchus.json"), entry(".ELENCHUS.JSON")] };
+    const absent = world({ baseRef: "replay/main", defaultConfig: { gate: { context: "kickoff/360" } }, defaultTree: near });
+    expect(await authorize(absent.gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject(noConfiguration);
+    const present = world({
+      baseRef: "replay/main", defaultConfig: { gate: { context: "kickoff/360" } },
+      defaultTree: { truncated: false, tree: [...near.tree, entry(".elenchus.json")] },
+    });
+    expect(await authorize(present.gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject({ ok: false, items: [{ severity: "fail", rule: "base" }] });
   });
 
   it("refuses when GitHub names no default branch", async () => {
