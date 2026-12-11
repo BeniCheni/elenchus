@@ -30,8 +30,9 @@ sensitive pull request by default (the Fable share below says when Beni starts o
 `claude-opus-5-5` instead). When Beni routes a build to Codex, the seats swap as the Seats table
 pins them: Codex builds, answers the rebuttal and executes, and Claude reads.
 
-Effort follows from that. A Claude seat runs at `high`, and at `xhigh` for the pre-read and for a
-cold review or a synthesis on a sensitive pull request; a `claude-fable-5-2` build runs at `high`,
+Effort follows from that. The Planner's effort is set by its own paragraph below. Other Claude
+seats run at `high`, and at `xhigh` for the pre-read and for a cold review or a synthesis on a
+sensitive pull request; a `claude-fable-5-2` build runs at `high`,
 and a build Beni starts on `claude-opus-5-5` runs at `xhigh`. The rebuttal runs on the build's
 model and effort.
 A Codex seat runs at `high`, except the cold review of a sensitive pull request, at `xhigh`.
@@ -68,6 +69,18 @@ is the pass that re-reads the head when it moves.
 | Executor | Execution (exec) | Claude Code, `claude-sonnet-5-5`, `high` | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Maintainer | Ruling (3); every merge, release, version number and tag | Beni | Beni | n/a |
 | Operator | Runs elenchus; holds the GitHub App's key and the seat token | Beni | Beni | n/a |
+
+**The Planner's model.** By Beni's ruling of 11 Dec 2026, the Planner uses `claude-sonnet-5-5` at
+`high` on Docs pull requests and for records and logistics, with `medium` allowed for pure
+logistics sessions. Planning for Code pull requests and briefs for Sensitive pull requests use
+`claude-opus-5-5` at `high`. For other sensitive-path planning and hard design, the Planner uses,
+as Beni rules each time, `claude-opus-5-5` at `xhigh` or `claude-fable-5-2` at the effort Beni
+rules each time. `claude-haiku-5-5` never holds the seat. A Planner session that reaches
+sensitive-path work, a release or version number, or a seat-routing ruling stops and asks Beni,
+in one word, to switch model. The Planner does not judge for itself whether its model is enough,
+even at the first prompt. The Planner changes model or effort only on Beni's word at one of those
+triggers, never silently mid-pass. A switch Beni gives at a trigger is the one change the Planner
+may make within a pass.
 
 **The pre-read.** It is due on a sensitive pull request that Claude builds on a model other than
 `claude-opus-5-5`. A pull request that Claude builds on `claude-opus-5-5` skips it, since it
@@ -135,7 +148,8 @@ seat may hand wide read-only searches to `claude-haiku-5-5` subagents.
 
 ## Where this comes from
 
-Pins are as of 4 Dec 2026 (America/New_York). The table starts from the two-vendor roster in
+Pins are as of 4 Dec 2026 (America/New_York), with the Planner's pins ruled on 11 Dec 2026.
+The table starts from the two-vendor roster in
 Kickoff's `docs/review-loop-proposal.md`, D7 as amended on 17 Nov 2026, read at `d7f7e6b`. All
 times are America/New_York.
 
@@ -195,10 +209,12 @@ the synthesis run on different models in fresh sessions, and the synthesis write
 vendor reviews its own launcher; a seat that yields to a usage limit resumes on the same model;
 `xhigh` is the cap. From Kickoff's README at `d7f7e6b`: only Beni lowers a tier.
 
+Beni ruled on 11 Dec 2026 that the Planner's briefs run at `high`.
+
 Proposed by the builder, not ruled as such: that no seat falls back, which reads the 10:07:15 AM
 card "Claude to Opus; Codex stops" together with "Yield first; Opus at start" and D7's
-resume-on-the-same-model rule; the Planner's briefs at `high`, which D7 leaves open and #9's
-Planner ran at; any seat, not only a reviewer, raising the tier; the order a promoted head takes
+resume-on-the-same-model rule; any seat, not only a reviewer, raising the tier;
+the order a promoted head takes
 before the builder's second response; the optional `claude-haiku-5-5` searches, Beni's default
 model for read-only search; and the rules this pull request's own review added, which he rules on
 when he rules on it: sealed claims on every tier, the field-by-field route check, the pre-read's
