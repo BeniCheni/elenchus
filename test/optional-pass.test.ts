@@ -1,0 +1,487 @@
+import { describe, expect, it } from "vitest";
+import { authorize } from "../src/authorize.js";
+import { parseConfig } from "../src/config.js";
+import { formatCheck, formatStatus } from "../src/format.js";
+import type { GhClient } from "../src/gh.js";
+import { checkHead } from "../src/gate-review.js";
+import { buildHandoff } from "../src/handoff.js";
+import { loadReview } from "../src/load.js";
+import { buildCheck, buildStatus } from "../src/report.js";
+import type { Config, GhComment, SeatRecord } from "../src/types.js";
+import { comment, fenced, graphGh, kickoffConfig, type Node } from "./graph.js";
+import { A, B, C, CLAUDE, Z, nodes, rec, review, roundOne, shapeConfig, type RawPass } from "./kickoff-shape.js";
+
+const repo = "BeniCheni/elenchus";
+const PLAN: RawPass = { id: "plan", role: "planning", seat: "PM", seat_kind: "read-only", coverage: false, optional: true };
+const SONNET = { requested: "claude-sonnet-5-5", observed: "claude-sonnet-5-5", source: "session transcript" };
+const vendors = {
+  claude: {
+    authors: [CLAUDE], runtimes: ["Claude Code"],
+    models: { "claude-fable-5-2": ["claude-fable-5-2"], "claude-sonnet-5-5": ["claude-sonnet-5-5"] },
+    efforts: { high: ["high"], xhigh: ["xhigh"] },
+  },
+  codex: {
+    authors: ["Codex <noreply@openai.com>"], runtimes: ["Codex"],
+    models: { "gpt-6.2-sol": ["gpt-6.2-sol"] }, efforts: { high: ["high"] },
+  },
+};
+const gate = {
+  context: "elenchus/360",
+  required_checks: [{ name: "verify" }],
+  blocking_unverified: ["model", "effort"],
+  allowed_changes: { paths: [], reread_pass: "2.5" },
+};
+
+/** The review's passes, with the planner pass first, or placed at `at` among them, or left out. */
+function config(options: { plan?: false | number; withGate?: boolean; optionalFields?: Record<string, unknown> } = {}): Config {
+  return shapeConfig({
+    passes: (passes) => {
+      if (options.plan !== false) passes.splice(options.plan ?? 0, 0, { ...PLAN, ...options.optionalFields });
+    },
+    top: { vendors, ...(options.withGate ? { gate } : {}) },
+  });
+}
+
+const plan = (sha: string, change: Partial<SeatRecord> = {}): SeatRecord =>
+  rec("plan", sha, sha, [], { model: SONNET, effort: { requested: "high", observed: "high", source: "session transcript" }, ...change });
+
+/** Pass 0, 1, 1.5, 2, 2.5 and 3 recorded, which ends at B. */
+const required = (): SeatRecord[] => roundOne({ p1: [], p2: [], p25: [], p3: [] });
+
+/** The required records with the planner's inserted after `count` of them. */
+function inserted(record: SeatRecord, count: number): SeatRecord[] {
+  const records = required();
+  records.splice(count, 0, record);
+  return records;
+}
+
+const read = (records: SeatRecord[], configured: Config, head: string) => review(records, configured, head);
+
+const lines = (text: string) => text.split("\n");
+/** A status without the planner's line, and with comment ids set aside: a record inserted earlier moves every later id. */
+const without = (text: string) => lines(text).filter((line) => !line.startsWith("pass plan:")).join("\n").replace(/issuecomment-\d+/g, "issuecomment-N");
+const same = (text: string) => text.replace(/issuecomment-\d+/g, "issuecomment-N");
+const fails = (check: string) => lines(check).filter((line) => line.startsWith("FAIL "));
+
+describe("an optional pass with no record", () => {
+  it("leaves status, check and the next step as they are for the same review without it", async () => {
+    for (const [count, head] of [[0, A], [1, A], [2, A], [4, B], [6, B]] as const) {
+      const records = required().slice(0, count);
+      const plain = await read(records, config({ plan: false }), head);
+      const optional = await read(records, config(), head);
+      expect(optional.check, `check after ${count}`).toBe(plain.check);
+      expect(optional.status, `status after ${count}`).toBe(plain.status);
+      expect(buildStatus(optional.state), `status JSON after ${count}`).toEqual(buildStatus(plain.state));
+    }
+  });
+
+  it("is never the first gap: pass 0 is next, and the status names no wait on the planner", async () => {
+    const { state } = await read([], config(), A);
+    const next = buildStatus(state).next;
+    expect(next).toMatchObject({ step: "0", blocked: "no record for pass 0" });
+    expect(state.passes.find(({ id }) => id === "plan")).toMatchObject({ optional: true, outcome: { kind: "absent" } });
+    // Nothing is recorded for it, so status lists nothing for it.
+    expect(buildStatus(state).passes.map(({ pass }) => pass)).toEqual(["0", "1", "1.5", "2", "2.5", "3"]);
+  });
+
+  it("lists an optional pass once it holds a record, marked, and no other pass is marked", async () => {
+    const withPass = buildStatus((await read(inserted(plan(A), 0), config(), B)).state).passes;
+    expect(withPass.map(({ pass, optional }) => [pass, optional])).toEqual([
+      ["plan", true], ["0", undefined], ["1", undefined], ["1.5", undefined], ["2", undefined], ["2.5", undefined], ["3", undefined],
+    ]);
+    const plain = buildStatus((await read(required(), config({ plan: false }), B)).state).passes;
+    expect(plain.some((pass) => "optional" in pass)).toBe(false);
+  });
+
+  it("does not make the last pass or the previous pass: an optional pass in the middle or at the end is passed over", async () => {
+    for (const at of [3, 7]) {
+      const plain = await read(required(), config({ plan: false }), B);
+      const placed = await read(required(), config({ plan: at }), B);
+      expect(placed.check).toBe(plain.check);
+      expect(without(placed.status)).toBe(same(plain.status));
+      // Every required pass is recorded, so the head note reads the last required record, not the optional pass.
+      expect(placed.status).toContain(`head equals last output_sha ${B}`);
+    }
+  });
+
+  it("names the previous required pass when commits follow it and the writing pass after an optional one has no record", async () => {
+    const records = required().slice(0, 3);
+    const head = B;
+    const plain = await read(records, config({ plan: false }), head);
+    const placed = await read(records, config({ plan: 3 }), head);
+    expect(buildStatus(placed.state).next).toEqual(buildStatus(plain.state).next);
+    expect(buildStatus(placed.state).next.blocked).toBe(`commits pushed after pass 1.5 and pass 2 has no record`);
+    expect(placed.check).toBe(plain.check);
+  });
+
+  it("is not the pass an unnamed record counts against", async () => {
+    const body = fenced({ seat_record: 1 });
+    const gh = graphGh({ head: A, baseSha: Z, baseRef: "main", nodes, comments: [comment(1, body, "2026-12-06T00:00:00Z")] });
+    const state = await loadReview(gh, repo, 1, config());
+    const passes = Object.fromEntries(state.passes.map(({ id, outcome }) => [id, outcome.kind]));
+    expect(passes).toMatchObject({ plan: "absent", "0": "rejected" });
+    expect(buildStatus(state).next).toMatchObject({ step: "0" });
+  });
+});
+
+describe("a plan record", () => {
+  it("posted before pass 0 is valid and changes nothing for the others", async () => {
+    const plain = await read(required(), config({ plan: false }), B);
+    const placed = await read(inserted(plan(A), 0), config(), B);
+    expect(placed.check).toBe(plain.check);
+    expect(placed.status).toContain(`pass plan: recorded (optional), planning, seat PM, output ${A}`);
+    expect(without(placed.status)).toBe(same(plain.status));
+    expect(buildStatus(placed.state).next).toEqual(buildStatus(plain.state).next);
+  });
+
+  it.each([
+    ["after pass 1", 2, A],
+    ["after pass 2.5", 5, B],
+    ["after pass 3", 6, B],
+  ] as const)("posted %s, at the head of its posting, is valid and breaks no chain", async (_when, count, sha) => {
+    const plain = await read(required(), config({ plan: false }), B);
+    const placed = await read(inserted(plan(sha), count), config(), B);
+    expect(placed.check).toBe(plain.check);
+    expect(without(placed.status)).toBe(same(plain.status));
+  });
+
+  it("posted after pass 2.5 at an earlier head is reported against itself, and no required record fails for it", async () => {
+    const placed = await read(inserted(plan(A), 5), config(), B);
+    expect(fails(placed.check)).toEqual([
+      expect.stringMatching(new RegExp(`^FAIL sha-chain pass plan \\S+ input_sha ${A} is not the previous pass 2\\.5's output_sha ${B}$`)),
+    ]);
+    expect(placed.check).not.toMatch(/FAIL \S+ pass (0|1|1\.5|2|2\.5|3) /);
+  });
+
+  it("posted at a head ahead of the last record is reported against itself, and the pass after it still chains to the last required record", async () => {
+    // Pass 2 builds A to B after the planner has seen B: the planner's input_sha is not pass 1.5's output_sha.
+    const records = [...required().slice(0, 3), plan(B), ...required().slice(3)];
+    const placed = await read(records, config(), B);
+    expect(fails(placed.check)).toEqual([
+      expect.stringMatching(new RegExp(`^FAIL sha-chain pass plan \\S+ input_sha ${B} is not the previous pass 1\\.5's output_sha ${A}$`)),
+    ]);
+  });
+
+  it("does not make the synthesis stale by being posted after it", async () => {
+    const withGate = config({ withGate: true });
+    const placed = await read(inserted(plan(B), 5), withGate, B);
+    expect(placed.check).not.toMatch(/FAIL ruling/);
+    const authorized = await authorize(authorizeGh(inserted(plan(B), 5), withGate, B), repo, 1, { dryRun: true });
+    expect(authorized.ok, formatCheck(authorized.items)).toBe(true);
+  });
+
+  it("is held to the model and effort rules like any record: observed null with no source is invalid", async () => {
+    const invalid = plan(A, { model: { requested: "claude-sonnet-5-5", observed: null } as SeatRecord["model"] });
+    const placed = await read(inserted(invalid, 0), config({ withGate: true }), B);
+    const item = placed.check.split("\n").find((line) => line.startsWith("FAIL retries pass plan"));
+    expect(item).toMatch(/model/);
+    expect(placed.status).toMatch(/pass plan: rejected \(optional\), planning, seat PM, .*model/);
+    // The review still needs nothing from it.
+    expect(buildStatus(placed.state).next).toMatchObject({ step: "authorize" });
+    const authorized = await authorize(authorizeGh(inserted(invalid, 0), config({ withGate: true }), B), repo, 1, { dryRun: true });
+    expect(authorized.ok, formatCheck(authorized.items)).toBe(true);
+  });
+
+  it("with observed null and the source not reported is valid, and unverified", async () => {
+    const unseen = plan(A, { model: { requested: "claude-sonnet-5-5", observed: null, source: "not reported" } });
+    const placed = await read(inserted(unseen, 0), config(), B);
+    expect(fails(placed.check)).toEqual([]);
+    expect(placed.check).toMatch(/UNVERIFIED route pass plan \S+ model not reported/);
+  });
+
+  it("that copies its request into observed with the source not reported is reported as the rules report any record", async () => {
+    const copied = plan(A, { model: { requested: "claude-sonnet-5-5", observed: "claude-sonnet-5-5", source: "not reported" } });
+    const placed = await read(inserted(copied, 0), config(), B);
+    const sameOnZero = await read(
+      required().map((record) => record.pass === "0" ? { ...record, model: copied.model } : record), config(), B,
+    );
+    const message = `model observed claude-sonnet-5-5 has the source "not reported"; a value the seat could not see is null`;
+    expect(placed.check).toContain(`FAIL route pass plan https://github.com/BeniCheni/elenchus/pull/1#issuecomment-1 ${message}`);
+    expect(sameOnZero.check).toContain(`FAIL route pass 0 https://github.com/BeniCheni/elenchus/pull/1#issuecomment-1 ${message}`);
+  });
+
+  it("that lists a commit breaks the read-only rule, and the failure is the plan record's alone", async () => {
+    const writes = plan(A, { commits: [B] });
+    const placed = await read(inserted(writes, 0), config({ withGate: true }), B);
+    expect(placed.check).toMatch(/FAIL commits pass plan \S+ pass plan does not write \(seat_kind read-only\) and its record lists 1 commit: b+/);
+    expect(placed.check).not.toMatch(/FAIL \S+ pass (0|1|1\.5|2|2\.5|3) /);
+    const authorized = await authorize(authorizeGh(inserted(writes, 0), config({ withGate: true }), B), repo, 1, { dryRun: true });
+    expect(authorized.ok, formatCheck(authorized.items)).toBe(true);
+  });
+
+  it("by a login that is no configured record author is ignored, and the pass stays absent", async () => {
+    const records = inserted(plan(A), 0);
+    const comments: GhComment[] = records.map((record, index) => comment(
+      index + 1, fenced(record), `2026-12-06T00:00:0${index}Z`, record.pass === "plan" ? "someone-else" : "BeniCheni",
+    ));
+    const gh = graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments });
+    const state = await loadReview(gh, repo, 1, config());
+    expect(state.passes[0]?.outcome.kind).toBe("absent");
+    expect(formatCheck(buildCheck(state))).toContain(
+      "NOTICE record_authors https://github.com/BeniCheni/elenchus/pull/1#issuecomment-1 comment by someone-else ignored for records",
+    );
+    expect(buildStatus(state).next).toMatchObject({ step: "authorize" });
+  });
+
+  it("by a configured author of other passes, when the pass names its own, is ignored for that pass", async () => {
+    const own = config({ optionalFields: { record_authors: ["planner-login"] } });
+    const state = await loadReview(
+      graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments: [comment(1, fenced(plan(A)), "2026-12-06T00:00:00Z")] }),
+      repo, 1, own,
+    );
+    expect(state.passes[0]?.outcome.kind).toBe("absent");
+    expect(formatCheck(buildCheck(state))).toContain(
+      "NOTICE record_authors https://github.com/BeniCheni/elenchus/pull/1#issuecomment-1 comment by BeniCheni ignored for pass plan records",
+    );
+  });
+
+  it("can name its own record authors, which hold only for it", async () => {
+    const own = config({ optionalFields: { record_authors: ["planner-login"] } });
+    const records = inserted(plan(A, { posted_by: "planner-login" }), 0);
+    const comments: GhComment[] = records.map((record, index) => comment(
+      index + 1, fenced(record), `2026-12-06T00:00:0${index}Z`, record.pass === "plan" ? "planner-login" : "BeniCheni",
+    ));
+    const state = await loadReview(graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments }), repo, 1, own);
+    expect(state.passes[0]?.outcome.kind).toBe("recorded");
+    expect(formatCheck(buildCheck(state))).not.toContain("FAIL");
+  });
+
+  it("twice at the same SHAs: the later record is the record, and the notice says it replaced the first", async () => {
+    const records = [plan(A, { verdict: "first" }), plan(A, { verdict: "second" }), ...required()];
+    const placed = await read(records, config(), B);
+    expect(placed.check).toContain("NOTICE record replacement pass plan comment 2 replaces comment 1 at the same SHAs");
+    expect(fails(placed.check)).toEqual([]);
+    const outcome = placed.state.passes[0]!.outcome;
+    expect(outcome.kind === "recorded" && outcome.record.verdict).toBe("second");
+    expect(outcome.kind === "recorded" && outcome.posting.id).toBe(2);
+  });
+
+  it("twice with a pass recorded between them: the second must be marked as a re-read, as for any pass", async () => {
+    const records = [plan(A, { verdict: "first" }), required()[0]!, plan(A, { verdict: "second" })];
+    const placed = await read(records, config(), A);
+    expect(placed.check).toMatch(/FAIL schema pass plan \S+ a repeat after a later pass has recorded must be marked as a re-read/);
+    const outcome = placed.state.passes[0]!.outcome;
+    expect(outcome.kind === "recorded" && outcome.record.verdict).toBe("first");
+    // The first record still stands, and the pass the review needs is next.
+    expect(buildStatus(placed.state).next).toMatchObject({ step: "1" });
+  });
+
+  it("re-read at a later head is a valid second record", async () => {
+    const records = [...required().slice(0, 3), plan(A), plan(B, { reread: true, verdict: "again" }), ...required().slice(3)];
+    const placed = await read(records, config(), B);
+    expect(fails(placed.check)).toEqual([]);
+    const outcome = placed.state.passes[0]!.outcome;
+    expect(outcome.kind === "recorded" && outcome.history.map(({ record }) => record.verdict)).toEqual(["ok", "again"]);
+  });
+
+  it("recorded after a pass does not hold back that pass's correction", async () => {
+    const records = [required()[0]!, plan(A), required()[0]!];
+    const placed = await read(records, config({ plan: 1 }), A);
+    expect(placed.check).toContain("NOTICE record replacement pass 0 comment 3 replaces comment 1 at the same SHAs");
+    expect(fails(placed.check)).toEqual([]);
+  });
+
+  it("does not carry its findings to the passes that carry every id", async () => {
+    const carrying = shapeConfig({
+      flow: { carry_every_id: true },
+      passes: (passes) => void passes.unshift(PLAN),
+      top: { vendors },
+    });
+    const withFinding = plan(A, { findings: [{ id: "P1", severity: "note", status: "open" }] });
+    const placed = await read(inserted(withFinding, 0), carrying, B);
+    expect(placed.check).not.toMatch(/finding-carry/);
+  });
+});
+
+describe("the gate and the status read the last pass the review needs", () => {
+  // No allowed_changes: the gate holds the head to the last pass's record, so which pass is last matters.
+  const gated = (at: false | number) => shapeConfig({
+    passes: (passes) => { if (at !== false) passes.splice(at, 0, { ...PLAN }); },
+    top: { vendors, gate: { context: "elenchus/360", required_checks: [{ name: "verify" }], blocking_unverified: [] } },
+  });
+  const ahead = async (at: false | number) => {
+    const { gh, state } = await read(required(), gated(at), C);
+    const items = await checkHead(withRuns(gh, C), state);
+    return { items, status: buildStatus(state, items), text: formatCheck(items) };
+  };
+
+  it.each([[7], [3], [0]])("with an optional pass at %i that has no record, a head past the last record needs the last required pass's re-read", async (at) => {
+    const plain = await ahead(false);
+    const placed = await ahead(at);
+    expect(plain.text).toContain(`FAIL head head ${C} differs from ${B}; needs a pass 3 re-read`);
+    expect(placed.text).toBe(plain.text);
+    expect(placed.status.next).toEqual(plain.status.next);
+    expect(placed.status.next).toMatchObject({ step: "3" });
+  });
+});
+
+describe("authorize and handoff with an optional pass", () => {
+  it("authorize reads the same with no plan record as for the review without the pass", async () => {
+    const plain = await authorize(authorizeGh(required(), config({ plan: false, withGate: true }), B), repo, 1, { dryRun: true });
+    const optional = await authorize(authorizeGh(required(), config({ withGate: true }), B), repo, 1, { dryRun: true });
+    expect(plain.ok, formatCheck(plain.items)).toBe(true);
+    expect(optional).toEqual(plain);
+  });
+
+  it("authorize still names a required pass that has no record, and not the optional one", async () => {
+    const result = await authorize(authorizeGh(required().slice(0, 3), config({ withGate: true }), A), repo, 1, { dryRun: true });
+    expect(result.ok).toBe(false);
+    const records = result.items.filter(({ rule }) => rule === "records").map(({ pass }) => pass);
+    expect(records).toEqual(["2", "2.5", "3"]);
+  });
+
+  it("handoff reads the last required pass when the optional pass comes last", async () => {
+    const trailing = kickoffConfig();
+    trailing.passes.push({ id: "retro", role: "retrospective", seat: "PM", seat_kind: "read-only", optional: true });
+    const plain = await buildHandoff(handoffGh(handoffRecords()), repo, 1, kickoffConfig());
+    expect(await buildHandoff(handoffGh(handoffRecords()), repo, 1, trailing)).toBe(plain);
+  });
+
+  it("handoff prints the same block with no plan record, a valid one, or an invalid one", async () => {
+    const records = (extra: SeatRecord[]) => [...extra, ...handoffRecords()];
+    const plain = await buildHandoff(handoffGh(records([])), repo, 1, kickoffConfig());
+    const valid = await buildHandoff(handoffGh(records([handoffPlan()])), repo, 1, kickoffConfig());
+    const invalid = await buildHandoff(handoffGh(records([handoffPlan({ commits: [HEAD] })])), repo, 1, kickoffConfig());
+    expect(plain).toContain("Pass 0 — brief the cold review");
+    expect(plain).not.toContain("Pass plan");
+    expect(valid).toBe(plain);
+    expect(invalid).toBe(plain);
+  });
+});
+
+describe("configuration", () => {
+  const base = () => JSON.parse(JSON.stringify(config({ plan: false }))) as Record<string, unknown> & { passes: Record<string, unknown>[] };
+
+  it.each([["true"], [1], ["yes"], [null], [{}]])("rejects optional %j on a pass", (value) => {
+    const raw = base();
+    raw.passes[0]!.optional = value;
+    expect(() => parseConfig(raw)).toThrow("config.passes[0].optional must be a boolean");
+  });
+
+  it("accepts a boolean optional, and keeps it", () => {
+    const raw = base();
+    raw.passes[0]!.optional = false;
+    raw.passes.push({ ...PLAN });
+    const parsed = parseConfig(raw);
+    expect(parsed.passes.map(({ id, optional }) => [id, optional])).toEqual([
+      ["0", false], ["1", undefined], ["1.5", undefined], ["2", undefined], ["2.5", undefined], ["3", undefined], ["plan", true],
+    ]);
+  });
+
+  it("still rejects optional where it is no key of a pass", () => {
+    const raw = base();
+    raw.optional = true;
+    (raw.vendors as Record<string, Record<string, unknown>>).claude!.optional = true;
+    (raw.finding_flow as Record<string, unknown>).optional = true;
+    raw.passes[1]!.route = { models: ["claude-fable-5-2"], optional: true };
+    expect(new Set(parseConfig(raw).unknownKeys)).toEqual(new Set([
+      "config.passes[1].route.optional", "config.vendors.claude.optional", "config.finding_flow.optional", "config.optional",
+    ]));
+  });
+
+  it("makes authorize refuse a configuration with optional on an object that is no pass", async () => {
+    const configured = config({ withGate: true });
+    (configured as unknown as Record<string, unknown>).optional = true;
+    const raw = JSON.parse(JSON.stringify(configured)) as unknown;
+    expect(parseConfig(raw).unknownKeys).toEqual(["config.optional"]);
+    const result = await authorize(authorizeGh(required(), raw, B), repo, 1, { dryRun: true });
+    expect(result.ok).toBe(false);
+    expect(result.items.map(({ message }) => message)).toContain("unknown key config.optional");
+  });
+
+  it("needs a pass that is not optional", () => {
+    const raw = base();
+    raw.passes = raw.passes.map((pass) => ({ ...pass, optional: true }));
+    expect(() => parseConfig(raw)).toThrow("config.passes must have a pass that is not optional");
+  });
+
+  it("does not let the finding flow or the gate name an optional pass", () => {
+    const flow = base();
+    flow.passes[0]!.optional = true;
+    flow.finding_flow = { opens: "0", carries: ["2"], ruling: "3" };
+    expect(() => parseConfig(flow)).toThrow("config.finding_flow.opens must not name an optional pass");
+    const gated = base();
+    gated.passes[2]!.optional = true;
+    gated.gate = { ...gate, allowed_changes: { ...gate.allowed_changes, reread_pass: "1.5" } };
+    expect(() => parseConfig(gated)).toThrow("config.gate.allowed_changes.reread_pass must not name an optional pass");
+  });
+
+  it("is in the example, which lists the planner pass first and reads as before for a review that has no record of it", () => {
+    const example = kickoffConfig();
+    expect(example.passes[0]).toEqual({
+      id: "plan", role: "planning", seat: "PM", seat_kind: "read-only", coverage: false, optional: true,
+    });
+    expect(example.passes.slice(1).some(({ optional }) => optional)).toBe(false);
+  });
+});
+
+/** `configured` is the file the base branch holds: a Config, or the raw object a Config was read from. */
+/** A client that also answers the required check's runs at `head`. */
+function withRuns(inner: GhClient, head: string): GhClient {
+  return {
+    async get(path, options) {
+      if (path === `/repos/${repo}/commits/${head}/check-runs?filter=latest&per_page=100`) {
+        return { check_runs: [{ name: "verify", status: "completed", conclusion: "success", head_sha: head }] };
+      }
+      return inner.get(path, options);
+    },
+  };
+}
+
+function authorizeGh(records: SeatRecord[], configured: unknown, head: string): GhClient {
+  const comments = records.map((record, index) => comment(index + 1, fenced(record), `2026-12-06T00:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}Z`));
+  const inner = graphGh({ head, baseSha: Z, baseRef: "main", nodes, comments });
+  const root = `/repos/${repo}`;
+  return {
+    async get(path, options) {
+      if (path === root) return { default_branch: "main" };
+      if (path === `${root}/contents/.elenchus.json?ref=${Z}`) {
+        return { content: Buffer.from(JSON.stringify(configured)).toString("base64") };
+      }
+      if (path === `${root}/commits/${head}/check-runs?filter=latest&per_page=100`) {
+        return { check_runs: [{ name: "verify", status: "completed", conclusion: "success", head_sha: head }] };
+      }
+      return inner.get(path, options);
+    },
+  };
+}
+
+const BASE = "b".repeat(40);
+const HEAD = "c".repeat(40);
+const handoffNodes: Record<string, Node> = {
+  [BASE]: { parents: [], author: CLAUDE },
+  [HEAD]: { parents: [BASE], author: CLAUDE },
+};
+
+function handoffSeat(pass: string, change: Partial<SeatRecord> = {}): SeatRecord {
+  return {
+    seat_record: 1, pr: 1, pass, runtime: "Claude Code",
+    model: { requested: "claude-fable-5-2", observed: "claude-fable-5-2", source: "test" },
+    effort: { requested: "xhigh", observed: "xhigh", source: "test" },
+    route: { recommended_by: "PM", confirmed_by: "Beni", by_hand: true },
+    posted_by: "BeniCheni", input_sha: HEAD, output_sha: HEAD, commits: [], findings: [], verdict: "ok",
+    ...change,
+  };
+}
+
+const handoffRecords = () => ["0", "1", "1.5", "2", "2.5", "3", "exec"].map((pass) => handoffSeat(pass));
+const handoffPlan = (change: Partial<SeatRecord> = {}) => handoffSeat("plan", change);
+
+function handoffGh(records: SeatRecord[]): GhClient {
+  const comments = records.map((record, index) =>
+    comment(index + 1, fenced(record), `2026-11-14T00:00:${String(index).padStart(2, "0")}Z`));
+  const inner = graphGh({ head: HEAD, baseSha: BASE, comments, nodes: handoffNodes });
+  const encoded = (text: string) => Buffer.from(text).toString("base64");
+  return {
+    async get(apiPath, options) {
+      if (apiPath.startsWith(`/repos/${repo}/git/matching-refs/tags/`)) return [];
+      if (apiPath.includes("/contents/package.json")) {
+        return { content: encoded(JSON.stringify({ version: apiPath.includes(`ref=${HEAD}`) ? "0.5.5" : "0.5.4" })), encoding: "base64" };
+      }
+      if (apiPath.includes("/contents/CHANGELOG.md")) {
+        return { content: encoded("# Changelog\n\n## [0.5.5] — 2026-11-14\n\nThe release.\n"), encoding: "base64" };
+      }
+      return inner.get(apiPath, options);
+    },
+  };
+}
