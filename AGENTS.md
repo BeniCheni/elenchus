@@ -71,11 +71,11 @@ is the pass that re-reads the head when it moves.
 
 **The Planner's model.** By Beni's ruling of 11 Dec 2026, the Planner uses `claude-sonnet-5-5` at
 `high` for records, docs and logistics, with `medium` allowed for pure logistics. Code planning and
-sensitive briefs use `claude-opus-5-5` at `high`. Sensitive-path planning and hard design use
-`claude-opus-5-5` at `xhigh` or `claude-fable-5-2`, as Beni rules. `claude-haiku-5-5` never holds
-the seat. At Tier 3 or sensitive-path work, a release or version number, or a seat-routing ruling,
-the Planner stops and asks Beni “Switch?”, even at the first prompt, and changes model only on
-Beni's word at one of those triggers.
+briefs for sensitive pull requests use `claude-opus-5-5` at `high`. Other sensitive-path planning
+and hard design use `claude-opus-5-5` at `xhigh` or `claude-fable-5-2`, as Beni rules.
+`claude-haiku-5-5` never holds the seat. At sensitive-path work, a release or version number, or
+a seat-routing ruling, the Planner stops and asks Beni “Switch?”, even at the first prompt, and
+changes model only on Beni's word at one of those triggers.
 
 **The pre-read.** It is due on a sensitive pull request that Claude builds on a model other than
 `claude-opus-5-5`. A pull request that Claude builds on `claude-opus-5-5` skips it, since it
