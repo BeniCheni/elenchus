@@ -11,7 +11,7 @@ export function parseConfig(value: unknown): Config {
     throw new Error("config.passes is missing");
   }
   const passes = raw.passes.map((entry, index) => {
-    const pass = fields(entry, `config.passes[${index}]`, unknownKeys, ["id", "role", "seat", "seat_kind", "coverage", "record_authors", "route"]);
+    const pass = fields(entry, `config.passes[${index}]`, unknownKeys, ["id", "role", "seat", "seat_kind", "coverage", "record_authors", "route", "optional"]);
     if (typeof pass.id !== "string" || pass.id.length === 0 || typeof pass.role !== "string" || typeof pass.seat !== "string") {
       throw new Error(`config.passes[${index}] needs id, role and seat`);
     }
@@ -19,11 +19,13 @@ export function parseConfig(value: unknown): Config {
     const coverage = pass.coverage === "required"
       ? "required" as const
       : optionalBoolean(pass.coverage, `config.passes[${index}].coverage`, ' or "required"');
+    const optional = optionalBoolean(pass.optional, `config.passes[${index}].optional`);
     return {
       id: pass.id,
       role: pass.role,
       seat: pass.seat,
       ...(seatKind !== undefined ? { seat_kind: seatKind } : {}),
+      ...(optional !== undefined ? { optional } : {}),
       ...(coverage !== undefined ? { coverage } : {}),
       ...(pass.record_authors !== undefined
         ? { record_authors: namedList(pass.record_authors, `config.passes[${index}].record_authors`, "login") }
@@ -34,6 +36,11 @@ export function parseConfig(value: unknown): Config {
   if (new Set(passes.map((pass) => pass.id)).size !== passes.length) {
     throw new Error("config.passes must have distinct ids");
   }
+  // An optional pass may be absent, so a review that waits for or reads its last record needs another to wait on.
+  if (passes.every((pass) => pass.optional === true)) {
+    throw new Error("config.passes must have a pass that is not optional");
+  }
+  const optionalIds = new Set(passes.filter((pass) => pass.optional === true).map(({ id }) => id));
   if (typeof raw.retry_cap !== "number" || !Number.isInteger(raw.retry_cap) || raw.retry_cap < 0) {
     throw new Error("config.retry_cap must be a non-negative integer");
   }
@@ -54,9 +61,9 @@ export function parseConfig(value: unknown): Config {
     ...(raw.forbidden !== undefined ? { forbidden: stringList(raw.forbidden, "config.forbidden") } : {}),
     ...(raw.installs !== undefined ? { installs: parseInstalls(raw.installs, unknownKeys) } : {}),
     ...(raw.handoff !== undefined ? { handoff: parseHandoff(raw.handoff, unknownKeys) } : {}),
-    ...(raw.finding_flow !== undefined ? { finding_flow: parseFindingFlow(raw.finding_flow, passIds, unknownKeys) } : {}),
+    ...(raw.finding_flow !== undefined ? { finding_flow: parseFindingFlow(raw.finding_flow, passIds, optionalIds, unknownKeys) } : {}),
     ...(escalation !== undefined ? { escalate_to: escalation } : {}),
-    ...(raw.gate !== undefined ? { gate: parseGate(raw.gate, passIds, unknownKeys) } : {}),
+    ...(raw.gate !== undefined ? { gate: parseGate(raw.gate, passIds, optionalIds, unknownKeys) } : {}),
   };
   if (unknownKeys.length) config.unknownKeys = unknownKeys;
   return config;
@@ -84,14 +91,14 @@ function refuseBlank(list: string[], label: string, item: string): void {
   if (list.some((entry) => entry.trim() === "")) throw new Error(`${label} must not name a blank ${item}`);
 }
 
-function parseFindingFlow(value: unknown, passIds: string[], unknownKeys: string[]): FindingFlow {
+function parseFindingFlow(value: unknown, passIds: string[], optionalIds: Set<string>, unknownKeys: string[]): FindingFlow {
   const label = "config.finding_flow";
   const raw = fields(value, label, unknownKeys, ["opens", "carries", "ruling", "carry_every_id"]);
-  const opens = configuredPass(raw.opens, `${label}.opens`, passIds);
+  const opens = configuredPass(raw.opens, `${label}.opens`, passIds, optionalIds);
   const carries = stringList(raw.carries, `${label}.carries`)
-    .map((id) => configuredPass(id, `${label}.carries`, passIds));
+    .map((id) => configuredPass(id, `${label}.carries`, passIds, optionalIds));
   const ordered = [opens, ...carries];
-  const ruling = raw.ruling === undefined ? undefined : configuredPass(raw.ruling, `${label}.ruling`, passIds);
+  const ruling = raw.ruling === undefined ? undefined : configuredPass(raw.ruling, `${label}.ruling`, passIds, optionalIds);
   if (ruling !== undefined) ordered.push(ruling);
   if (ordered.some((id, i) => i > 0 && passIds.indexOf(id) <= passIds.indexOf(ordered[i - 1]!))) {
     throw new Error(`${label} passes must follow config.passes order`);
@@ -104,7 +111,7 @@ function parseFindingFlow(value: unknown, passIds: string[], unknownKeys: string
   };
 }
 
-function parseGate(value: unknown, passIds: string[], unknownKeys: string[]): GateConfig {
+function parseGate(value: unknown, passIds: string[], optionalIds: Set<string>, unknownKeys: string[]): GateConfig {
   const label = "config.gate";
   const raw = fields(value, label, unknownKeys, ["context", "app_id", "required_checks", "blocking_unverified", "allowed_changes"]);
   const context = nonemptyString(raw.context, `${label}.context`);
@@ -124,7 +131,7 @@ function parseGate(value: unknown, passIds: string[], unknownKeys: string[]): Ga
   });
   const changes = raw.allowed_changes === undefined
     ? undefined
-    : parseAllowedChanges(raw.allowed_changes, passIds, unknownKeys);
+    : parseAllowedChanges(raw.allowed_changes, passIds, optionalIds, unknownKeys);
   return {
     context,
     ...(appId !== undefined ? { app_id: appId } : {}),
@@ -134,7 +141,7 @@ function parseGate(value: unknown, passIds: string[], unknownKeys: string[]): Ga
   };
 }
 
-function parseAllowedChanges(value: unknown, passIds: string[], unknownKeys: string[]): NonNullable<GateConfig["allowed_changes"]> {
+function parseAllowedChanges(value: unknown, passIds: string[], optionalIds: Set<string>, unknownKeys: string[]): NonNullable<GateConfig["allowed_changes"]> {
   const label = "config.gate.allowed_changes";
   const raw = fields(value, label, unknownKeys, ["paths", "reread_pass", "version_only"]);
   const version = raw.version_only === undefined ? undefined : fields(raw.version_only, `${label}.version_only`, unknownKeys, ["file", "tests", "pattern"]);
@@ -148,7 +155,7 @@ function parseAllowedChanges(value: unknown, passIds: string[], unknownKeys: str
   }
   return {
     paths: stringList(raw.paths, `${label}.paths`),
-    reread_pass: configuredPass(raw.reread_pass, `${label}.reread_pass`, passIds),
+    reread_pass: configuredPass(raw.reread_pass, `${label}.reread_pass`, passIds, optionalIds),
     ...(version ? { version_only: {
       file: nonemptyString(version.file, `${label}.version_only.file`),
       tests: stringList(version.tests, `${label}.version_only.tests`),
@@ -183,8 +190,10 @@ function positiveId(value: unknown, label: string): number {
   return value;
 }
 
-function configuredPass(value: unknown, label: string, passIds: string[]): string {
+/** A pass the finding flow or the gate names is one the review needs, so it is never an optional pass. */
+function configuredPass(value: unknown, label: string, passIds: string[], optionalIds: Set<string>): string {
   if (typeof value !== "string" || !passIds.includes(value)) throw new Error(`${label} must name a configured pass`);
+  if (optionalIds.has(value)) throw new Error(`${label} must not name an optional pass`);
   return value;
 }
 
