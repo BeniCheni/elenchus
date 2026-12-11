@@ -16,6 +16,10 @@ declares them.
 One step of a **review**, taken by one **seat**. Each repository chooses its own pass ids, so this
 glossary names passes by their role, not their number.
 
+**Optional pass**:
+A **pass** that a **review** can go without. It is never the first gap, and no command needs or
+waits for its **seat record**. A record it has is checked like any other.
+
 **Brief**:
 A pass in which the **lead** tells the next seat what to check. A brief for a **cold review**
 leaves out earlier conclusions.

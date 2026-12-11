@@ -236,7 +236,7 @@ green). Each is required only by the command that uses it.
 [`examples/kickoff.elenchus.json`](examples/kickoff.elenchus.json) is one adopter's complete
 file.
 
-A pass can carry three more fields:
+A pass can carry four more fields:
 
 - `coverage` is `true` or `"required"`. Under `"required"` a record that reports no coverage
   fails `check`; under `true` it is UNVERIFIED, and stops `authorize` only when
@@ -253,6 +253,13 @@ A pass can carry three more fields:
   vendor table still decides whether what was observed counts as what was requested. Without
   it, a pass may run under any configured runtime and request any model or effort its vendor
   table lists.
+- `optional` is `true` for a pass the review can go without, such as a planner's. It is never the
+  first gap or the last pass, and `status`, `authorize`, `handoff` and the gate neither need its
+  record nor wait for it. A record it has is checked like any other (schema, route, the commits
+  of a read-only seat, record authors, SHA order), and `check` reports a fault in it, but the
+  fault refuses neither `authorize` nor `handoff`. Its record is held to the records posted
+  before it and joins no other pass's SHA chain or finding carry. At least one pass must not be
+  optional, and `finding_flow` and `gate` may not name an optional pass.
 
 Handoff writes the merge's opening words itself: `gh pr merge`, the reviewed pull request, and
 `--repo` with the repository the block tags. `handoff.merge_args` lists the words that follow,
