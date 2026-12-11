@@ -5,7 +5,7 @@ import type { GhClient } from "./gh.js";
 import { runCommand } from "./gh.js";
 import { assertGitAllowed, type GitScope } from "./git.js";
 import { vendorForRuntime } from "./config.js";
-import { loadReview, recordTimeline, rereadBoundary } from "./load.js";
+import { loadReview, recordTimeline, requiredPasses, rereadBoundary } from "./load.js";
 import { manifestFromNameStatus, type ManifestPath } from "./manifest.js";
 import { CODEX_PROFILE_LOADS, codexTrustConfig, profilePath, renderProfile, type VendorName } from "./profile.js";
 import { seatCredentialArgs, withSeatToken } from "./seat-credentials.js";
@@ -96,7 +96,7 @@ export async function prepareSeat(request: PrepRequest): Promise<PrepReport> {
   const cache = cachePath(root, request.repo);
   scope.places.push(cache, seat);
 
-  const open = await openSeats(root, state);
+  const open = await openSeats(root, state, request.pass);
   const gap = firstUnstarted(state, request.pass, new Set(open.map((item) => item.pass)));
   const lines: string[] = [];
   if (open.length > 0) {
@@ -107,7 +107,7 @@ export async function prepareSeat(request: PrepRequest): Promise<PrepReport> {
   if (lines.length > 0) throw new Error(lines.join("\n"));
 
   const passIndex = state.passes.indexOf(pass);
-  const previous = state.passes[passIndex - 1]?.outcome;
+  const previous = requiredPasses(state.passes.slice(0, passIndex)).at(-1)?.outcome;
   const nextRoute = previous?.kind === "recorded" ? previous.record.next_route : undefined;
   const runtimeChoice = request.runtime || nextRoute?.runtime;
   const model = request.model || nextRoute?.model;
@@ -363,7 +363,8 @@ function runtimeName(vendor: VendorName, configured: VendorConfig): string {
 
 function expectedSha(state: ReviewState, passId: string): string {
   const index = state.passes.findIndex((pass) => pass.id === passId);
-  if (index === 0) return state.head;
+  // No pass the review needs comes before this one: it reads the head, as the first pass does.
+  if (requiredPasses(state.passes.slice(0, index)).length === 0) return state.head;
   const previous = recordTimeline(state.passes.slice(0, index)).at(-1);
   if (!previous) {
     throw new Error(`pass ${passId} has no previous record to take a SHA from`);
@@ -378,17 +379,17 @@ function expectedSha(state: ReviewState, passId: string): string {
  */
 function firstUnstarted(state: ReviewState, passId: string, openPasses: Set<string>): string | null {
   const index = state.passes.findIndex((pass) => pass.id === passId);
-  const missing = state.passes
-    .slice(0, index)
+  const missing = requiredPasses(state.passes.slice(0, index))
     .find((pass) => pass.outcome.kind !== "recorded" && !openPasses.has(pass.id));
   return missing?.id ?? null;
 }
 
 /**
  * A seat is open when its directory exists and that pass has no valid record.
+ * An optional pass's seat is open only for a prep of that same pass.
  * The decision is the directory name and GitHub. Git is not run inside the seat.
  */
-async function openSeats(root: string, state: ReviewState): Promise<{ pass: string; seat: string }[]> {
+async function openSeats(root: string, state: ReviewState, requested: string): Promise<{ pass: string; seat: string }[]> {
   const repoDir = path.join(root, state.repo);
   let entries;
   try {
@@ -402,6 +403,8 @@ async function openSeats(root: string, state: ReviewState): Promise<{ pass: stri
     if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
     const pass = state.passes.find((item) => `${prefix}${encodeURIComponent(item.id)}` === entry.name);
     if (!pass || pass.outcome.kind === "recorded") continue;
+    // A seat at work on an optional pass stops no other pass: the review never waits for it.
+    if (pass.optional === true && pass.id !== requested) continue;
     found.push({ pass: pass.id, seat: path.join(repoDir, entry.name) });
   }
   return found;

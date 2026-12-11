@@ -10,16 +10,17 @@ export function formatStatus(view: StatusView): string {
     "",
   ];
   for (const pass of view.passes) {
+    const optional = pass.optional ? " (optional)" : "";
     if (pass.state === "recorded") {
       lines.push(
-        `pass ${pass.pass}: recorded, ${pass.role}, seat ${pass.seat}, output ${pass.output_sha}, comment ${pass.comment_url}`,
+        `pass ${pass.pass}: recorded${optional}, ${pass.role}, seat ${pass.seat}, output ${pass.output_sha}, comment ${pass.comment_url}`,
       );
     } else if (pass.state === "in_progress") {
-      lines.push(`pass ${pass.pass}: in progress, ${pass.role}, seat ${pass.seat}`);
+      lines.push(`pass ${pass.pass}: in progress${optional}, ${pass.role}, seat ${pass.seat}`);
     } else if (pass.state === "rejected") {
-      lines.push(`pass ${pass.pass}: rejected, ${pass.role}, seat ${pass.seat}, ${pass.reason}`);
+      lines.push(`pass ${pass.pass}: rejected${optional}, ${pass.role}, seat ${pass.seat}, ${pass.reason}`);
     } else {
-      lines.push(`pass ${pass.pass}: not recorded, ${pass.role}, seat ${pass.seat}`);
+      lines.push(`pass ${pass.pass}: not recorded${optional}, ${pass.role}, seat ${pass.seat}`);
     }
   }
   for (const item of view.unreadable) {

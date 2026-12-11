@@ -2,7 +2,7 @@ import { AppStatusClient } from "./app-status.js";
 import { checkHead } from "./gate-review.js";
 import type { GhClient } from "./gh.js";
 import { gateContext } from "./config.js";
-import { loadReview, UnservedBaseError } from "./load.js";
+import { loadReview, requiredPasses, UnservedBaseError } from "./load.js";
 import { buildCheck } from "./report.js";
 import { checkRuling } from "./ruling.js";
 import type { CheckItem, GhContent } from "./types.js";
@@ -78,7 +78,9 @@ export async function authorize(
   if (!state.config.finding_flow?.ruling) configErrors.push("config.finding_flow.ruling is required");
   if (!state.config.finding_flow?.carries.length) configErrors.push("config.finding_flow.carries must list at least one pass");
   if (!options.dryRun && gate?.app_id === undefined) configErrors.push("authorize requires config.gate.app_id");
-  const check = buildCheck(state);
+  // check reports an optional pass's record like any other; it is no reason to refuse a review that never needed it.
+  const optional = new Set(state.passes.filter((pass) => pass.optional === true).map(({ id }) => id));
+  const check = buildCheck(state).filter((item) => item.pass === undefined || !optional.has(item.pass));
   if (!gate || configErrors.length) return {
     ...config,
     ok: false,
@@ -95,7 +97,7 @@ export async function authorize(
   if (state.pull.merged || state.pull.state === "closed") {
     items.push({ severity: "fail", rule: "pr", message: "pull request is closed" });
   }
-  for (const pass of state.passes) {
+  for (const pass of requiredPasses(state.passes)) {
     if (pass.outcome.kind !== "recorded") {
       items.push({ severity: "fail", rule: "records", pass: pass.id, message: "no valid record" });
     }
