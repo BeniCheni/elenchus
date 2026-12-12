@@ -337,15 +337,32 @@ describe("authorize and handoff with an optional pass", () => {
     expect(await buildHandoff(handoffGh(handoffRecords()), repo, 1, trailing)).toBe(plain);
   });
 
-  it("handoff prints the same block with no plan record, a valid one, or an invalid one", async () => {
+  it("handoff prints the same block with no plan record, a valid one, or an invalid one, and names neither the pass nor its vendor", async () => {
     const records = (extra: SeatRecord[]) => [...extra, ...handoffRecords()];
+    // The planner is the only seat of its vendor and wrote no commit, so a leaked line or trailer would be visible.
+    const codexPlan = (change: Partial<SeatRecord> = {}) => handoffPlan({
+      runtime: "Codex",
+      model: { requested: "gpt-6.2-sol", observed: "gpt-6.2-sol", source: "test" },
+      effort: { requested: "high", observed: "high", source: "test" },
+      ...change,
+    });
     const plain = await buildHandoff(handoffGh(records([])), repo, 1, kickoffConfig());
-    const valid = await buildHandoff(handoffGh(records([handoffPlan()])), repo, 1, kickoffConfig());
-    const invalid = await buildHandoff(handoffGh(records([handoffPlan({ commits: [HEAD] })])), repo, 1, kickoffConfig());
+    const valid = await buildHandoff(handoffGh(records([codexPlan()])), repo, 1, kickoffConfig());
+    const invalid = await buildHandoff(handoffGh(records([codexPlan({ commits: [HEAD] })])), repo, 1, kickoffConfig());
+    // The records the blocks above came from: the plan stands in the first, and is rejected for its commit in the second.
+    const stands = await loadReview(handoffGh(records([codexPlan()])), repo, 1, kickoffConfig());
+    expect(stands.passes[0]).toMatchObject({ id: "plan", outcome: { kind: "recorded" } });
+    expect(fails(formatCheck(buildCheck(stands)))).toEqual([]);
+    const writes = await loadReview(handoffGh(records([codexPlan({ commits: [HEAD] })])), repo, 1, kickoffConfig());
+    expect(writes.passes[0]).toMatchObject({ id: "plan", outcome: { kind: "recorded" } });
+    const writeFails = fails(formatCheck(buildCheck(writes)));
+    expect(writeFails.every((line) => / pass plan /.test(line)), writeFails.join("\n")).toBe(true);
+    expect(writeFails).toContainEqual(expect.stringMatching(/^FAIL commits pass plan \S+ pass plan does not write \(seat_kind read-only\) and its record lists 1 commit: c+$/));
     expect(plain).toContain("Pass 0 — brief the cold review");
     expect(plain).not.toContain("Pass plan");
     expect(valid).toBe(plain);
     expect(invalid).toBe(plain);
+    expect(valid).not.toContain("Codex");
   });
 });
 
@@ -401,14 +418,14 @@ describe("a read that fails for an optional pass alone", () => {
     const later = "d".repeat(40);
     const graph = { ...handoffNodes, [later]: { parents: [HEAD], author: CLAUDE } };
     const plain = await buildHandoff(handoffGh(handoffRecords()), repo, 1, kickoffConfig());
-    const ahead = handoffPlan({ schema_version: "1.2", input_sha: later, output_sha: later });
+    const ahead = handoffPlan({ input_sha: later, output_sha: later });
     const down = failing(handoffGh([ahead, ...handoffRecords()], [], graph), later, HEAD, "HTTP 502");
     expect(await buildHandoff(down, repo, 1, kickoffConfig())).toBe(plain);
   });
 
   it("stops handoff when a pass it needs fails to read, with the plan present", async () => {
     const records = handoffRecords().map((record) => record.pass === "2" ? { ...record, input_sha: BASE } : record);
-    const down = failing(handoffGh([handoffPlan({ schema_version: "1.2" }), ...records]), BASE, HEAD, "HTTP 502");
+    const down = failing(handoffGh([handoffPlan(), ...records]), BASE, HEAD, "HTTP 502");
     await expect(buildHandoff(down, repo, 1, kickoffConfig())).rejects.toThrow("HTTP 502");
   });
 });
@@ -530,7 +547,7 @@ describe("a complete record that mistypes the pass id, by a login that may post 
 
     it(`does not refuse handoff when the planner is listed ${layout}`, async () => {
       const configured = shape(kickoffConfig());
-      const typo = comment(20, fenced({ ...handoffPlan({ schema_version: "1.2", posted_by: PLANNER }), pass: "plna" }), "2026-11-14T00:01:00Z", PLANNER);
+      const typo = comment(20, fenced({ ...handoffPlan({ posted_by: PLANNER }), pass: "plna" }), "2026-11-14T00:01:00Z", PLANNER);
       const plain = await buildHandoff(handoffGh(handoffRecords()), repo, 1, kickoffConfig());
       expect(await buildHandoff(handoffGh(handoffRecords(), [typo]), repo, 1, configured)).toBe(plain);
     });
@@ -698,7 +715,7 @@ function handoffSeat(pass: string, change: Partial<SeatRecord> = {}): SeatRecord
 }
 
 const handoffRecords = () => ["0", "1", "1.5", "2", "2.5", "3", "exec"].map((pass) => handoffSeat(pass));
-const handoffPlan = (change: Partial<SeatRecord> = {}) => handoffSeat("plan", change);
+const handoffPlan = (change: Partial<SeatRecord> = {}) => handoffSeat("plan", { schema_version: "1.2", ...change });
 
 function handoffGh(records: SeatRecord[], extra: GhComment[] = [], graph: Record<string, Node> = handoffNodes): GhClient {
   const comments = [...records.map((record, index) =>
