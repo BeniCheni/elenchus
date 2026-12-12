@@ -293,6 +293,68 @@ describe("a plan record", () => {
   });
 });
 
+describe("the checks an optional record is held to", () => {
+  const unseen = { requested: "high", observed: null, source: "not reported" };
+
+  it("fails an effort the seat observed to differ from the one requested, as for any record", async () => {
+    const mismatched = plan(A, { effort: { requested: "high", observed: "xhigh", source: "session transcript" } });
+    const placed = await read(inserted(mismatched, 0), config(), B);
+    expect(fails(placed.check)).toEqual([expect.stringMatching(/^FAIL route pass plan \S+ effort /)]);
+    const sameOnZero = await read(
+      required().map((record) => record.pass === "0" ? { ...record, effort: mismatched.effort } : record), config({ plan: false }), B,
+    );
+    expect(fails(sameOnZero.check)).toEqual([expect.stringMatching(/^FAIL route pass 0 \S+ effort /)]);
+  });
+
+  it("leaves an effort the seat could not see unverified, which a blocking gate holds against a required seat and not against this one", async () => {
+    const withGate = config({ withGate: true });
+    const optional = plan(A, { effort: unseen });
+    const placed = await read(inserted(optional, 0), withGate, B);
+    expect(placed.check).toMatch(/UNVERIFIED route pass plan \S+ effort not reported/);
+    const authorized = await authorize(authorizeGh(inserted(optional, 0), withGate, B), repo, 1, { dryRun: true });
+    expect(authorized.ok, formatCheck(authorized.items)).toBe(true);
+    // The same unreported effort on a required seat is the reason authorization refuses.
+    const asRequired = required().map((record) => record.pass === "1" ? { ...record, effort: unseen } : record);
+    const refused = await authorize(authorizeGh(asRequired, withGate, B), repo, 1, { dryRun: true });
+    expect(refused.ok).toBe(false);
+    expect(refused.items.map(({ pass, rule }) => [pass, rule])).toContainEqual(["1", "route"]);
+  });
+
+  it("holds a re-read to advance from the record it repeats, as for any pass", async () => {
+    const backward = [plan(B), plan(A, { reread: true }), ...required()];
+    const placed = await read(backward, config(), B);
+    expect(placed.check).toMatch(/FAIL sha-chain pass plan \S+ re-read output_sha a+ does not advance from b+/);
+    expect(placed.check).not.toMatch(/FAIL \S+ pass (0|1|1\.5|2|2\.5|3) /);
+    const forward = await read([plan(A), plan(B, { reread: true }), ...required()], config(), B);
+    expect(forward.check).not.toMatch(/does not advance/);
+  });
+
+  it("keeps a marked re-read that advances past the record after it, and refuses the same record unmarked", async () => {
+    // Plan at A, the required records through pass 1.5 at A, then the plan again at B before pass 2 records A to B.
+    const around = (second: SeatRecord) => [plan(A), ...required().slice(0, 3), second, ...required().slice(3)];
+    const marked = await read(around(plan(B, { reread: true })), config(), B);
+    expect(fails(marked.check)).toEqual([]);
+    const ordinary = await read(around(plan(B)), config(), B);
+    expect(fails(ordinary.check)).toEqual([
+      expect.stringMatching(/^FAIL schema pass plan \S+ a repeat of this pass must be marked as a re-read$/),
+    ]);
+  });
+
+  it("lists a record posted after every required pass, in its row and marked, and shows it to the operator before authorization", async () => {
+    const late = inserted(plan(B), 6);
+    const placed = await read(late, config(), B);
+    expect(fails(placed.check)).toEqual([]);
+    expect(buildStatus(placed.state).passes[0]).toMatchObject({ pass: "plan", state: "recorded", optional: true, output_sha: B });
+    expect(placed.status).toContain(`pass plan: recorded (optional), planning, seat PM, output ${B}`);
+    const seen: { pass: string; comment: number; postedBy: string }[] = [];
+    const result = await authorize(authorizeGh(late, config({ withGate: true }), B), repo, 1, {
+      dryRun: true, onReview: ({ records }) => seen.push(...records),
+    });
+    expect(result.ok, formatCheck(result.items)).toBe(true);
+    expect(seen).toContainEqual({ pass: "plan", comment: 7, postedBy: "BeniCheni" });
+  });
+});
+
 describe("the gate and the status read the last pass the review needs", () => {
   // No allowed_changes: the gate holds the head to the last pass's record, so which pass is last matters.
   const gated = (at: false | number) => shapeConfig({
