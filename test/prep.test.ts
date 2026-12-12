@@ -794,21 +794,25 @@ describe("prep with an optional pass", () => {
     return configured;
   };
 
-  it("takes the confirmed route from the nearest earlier required pass, not from an optional pass between", async () => {
+  it("takes the confirmed route from the nearest earlier required pass, not from a recorded optional pass between", async () => {
     const made = origin();
     const root = path.join(made.dir, "seats");
+    const route = (effort: string, confirmed_by: string) =>
+      ({ runtime: "Claude Code", model: "claude-fable-5-2", effort, recommended_by: "planner", confirmed_by });
+    // The optional pass has recorded and offers a different effort and confirmer than the required pass before it does.
     const report = await prepareSeat({
       seatKeychainService: seatService,
-      gh: client(made.second, [seat("0", made.second), {
-        ...seat("1", made.second),
-        schema_version: "1.2",
-        next_route: { runtime: "Claude Code", model: "claude-fable-5-2", effort: "medium", recommended_by: "planner", confirmed_by: "maintainer" },
-      }]),
+      gh: client(made.second, [
+        seat("0", made.second),
+        { ...seat("1", made.second), schema_version: "1.2", next_route: route("medium", "maintainer") },
+        { ...seat("mid", made.second), schema_version: "1.2", next_route: route("high", "wrong") },
+      ]),
       repo: "BeniCheni/elenchus", pr: 3, pass: "1.5", runtime: "", model: "", effort: "", confirmedBy: "",
       root, config: optionalBefore("1.5"), cloneUrl: made.url, run: runner(root, "1.5"),
     });
     expect(JSON.parse(readFileSync(report.stamp, "utf8"))).toMatchObject({
-      pass: "1.5", expected_sha: made.second, route_source: { runtime: "record", model: "record", effort: "record" },
+      pass: "1.5", expected_sha: made.second, effort: "medium", confirmed_by: "maintainer",
+      route_source: { runtime: "record", model: "record", effort: "record" },
     });
   });
 
