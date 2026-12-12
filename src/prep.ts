@@ -143,6 +143,13 @@ export async function prepareSeat(request: PrepRequest): Promise<PrepReport> {
   if (!sameSha(state.head, expected)) {
     throw new Error(`head ${state.head} is not the expected ${expected}`);
   }
+  // A prepared record reads and ends at `expected`. Over an optional record at other SHAs that is an
+  // unmarked repeat, which check refuses, so it is left to the operator to write as a re-read.
+  const standing = pass.optional === true && pass.outcome.kind === "recorded" ? pass.outcome.record : undefined;
+  if (standing && !(sameSha(standing.input_sha, expected) && sameSha(standing.output_sha, expected))) {
+    throw new Error(`pass ${pass.id} already has a record ending at ${standing.output_sha}, and check refuses an unmarked repeat at ${expected}: ` +
+      `record it by hand as a re-read ("reread": true), whose output_sha advances past that record's`);
+  }
 
   const installs = state.config.installs;
   const forbidden = state.config.forbidden;

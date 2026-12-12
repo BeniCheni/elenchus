@@ -876,6 +876,36 @@ describe("prep with an optional pass", () => {
     });
   });
 
+  it("prepares an optional pass for its first record, and again at the SHA it already recorded", async () => {
+    const made = origin();
+    const first = await prep({ head: made.second, url: made.url, root: path.join(made.dir, "first"), pass: "plan", records: [seat("0", made.second)] });
+    expect(JSON.parse(readFileSync(first.stamp, "utf8"))).toMatchObject({ pass: "plan", expected_sha: made.second });
+    const again = await prep({
+      head: made.second, url: made.url, root: path.join(made.dir, "again"), pass: "plan",
+      records: [{ ...seat("plan", made.second), schema_version: "1.2" }],
+    });
+    expect(JSON.parse(readFileSync(again.stamp, "utf8"))).toMatchObject({ pass: "plan", expected_sha: made.second });
+  });
+
+  it("refuses to prepare an optional repeat at another SHA, which check refuses unless it is a marked re-read", async () => {
+    const made = origin();
+    const stale: SeatRecord = { ...seat("plan", made.first), schema_version: "1.2" };
+    // With a required pass recorded at the head, and with none recorded at all.
+    for (const [name, records] of [["after", [stale, seat("0", made.second)]], ["alone", [stale]]] as const) {
+      const root = path.join(made.dir, name);
+      await expect(prep({ head: made.second, url: made.url, root, pass: "plan", records: [...records] })).rejects.toThrow(
+        `pass plan already has a record ending at ${made.first}, and check refuses an unmarked repeat at ${made.second}: record it by hand as a re-read ("reread": true)`,
+      );
+      expect(existsSync(path.join(root, "BeniCheni/elenchus/pr-3-pass-plan"))).toBe(false);
+    }
+  });
+
+  it("leaves a required pass's repeat as it was: prep stamps it at the head", async () => {
+    const made = origin();
+    const report = await prep({ head: made.second, url: made.url, root: path.join(made.dir, "seats"), pass: "0", records: [seat("0", made.first)] });
+    expect(JSON.parse(readFileSync(report.stamp, "utf8"))).toMatchObject({ pass: "0", expected_sha: made.second });
+  });
+
   it("is not stopped by an optional pass's open seat, which stops only a prep of that pass", async () => {
     const made = origin();
     const root = path.join(made.dir, "seats");
