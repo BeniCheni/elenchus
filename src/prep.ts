@@ -107,7 +107,8 @@ export async function prepareSeat(request: PrepRequest): Promise<PrepReport> {
   if (lines.length > 0) throw new Error(lines.join("\n"));
 
   const passIndex = state.passes.indexOf(pass);
-  const previous = requiredPasses(state.passes.slice(0, passIndex)).at(-1)?.outcome;
+  // A confirmed next_route names no pass: it is the route of the next pass the review needs, so an optional pass never takes it.
+  const previous = pass.optional === true ? undefined : requiredPasses(state.passes.slice(0, passIndex)).at(-1)?.outcome;
   const nextRoute = previous?.kind === "recorded" ? previous.record.next_route : undefined;
   const runtimeChoice = request.runtime || nextRoute?.runtime;
   const model = request.model || nextRoute?.model;
@@ -363,6 +364,9 @@ function runtimeName(vendor: VendorName, configured: VendorConfig): string {
 
 function expectedSha(state: ReviewState, passId: string): string {
   const index = state.passes.findIndex((pass) => pass.id === passId);
+  // `check` holds an optional record to the last record the review needs that was posted before it,
+  // wherever the pass stands in the list, so a prep stamps that record's output_sha, or the head when none exists.
+  if (state.passes[index]?.optional === true) return recordTimeline(state.passes).at(-1)?.record.output_sha ?? state.head;
   // No pass the review needs comes before this one: it reads the head, as the first pass does.
   if (requiredPasses(state.passes.slice(0, index)).length === 0) return state.head;
   const previous = recordTimeline(state.passes.slice(0, index)).at(-1);
