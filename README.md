@@ -196,7 +196,7 @@ posted with that App's user token. This display limitation adds no check rule or
 blocker. When the context has no status, the gate line says `no status`.
 
 `prep` refuses an earlier missing record of a pass that is not optional, unexpected head, unconfigured route, ineligible vendor,
-open seat or fork. An optional pass's open seat stops only a prep of that pass, its expected head is the output of the last record of a pass that is not optional, and it takes no `next_route`, so its route is always given. A prep of it is refused when its standing record is at other SHAs than the one it would stamp: that repeat must be a marked re-read, written by hand. When the configured review pass has a standing record and the head has moved,
+open seat or fork. An optional pass's open seat stops only a prep of that pass, its expected head is the output of the last record of a pass that is not optional, and it takes no `next_route`, so its route is always given. A prep of it is also refused when `check` would refuse an unmarked repeat over its standing record, because that record is at other SHAs or a later configured pass that is not optional holds it back: the repeat must then be a marked re-read, written by hand. When the configured review pass has a standing record and the head has moved,
 `prep` for that pass expects the current head and writes `reread: true` in its stamp.
 
 ## Configuration

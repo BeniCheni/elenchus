@@ -5,7 +5,7 @@ import type { GhClient } from "./gh.js";
 import { runCommand } from "./gh.js";
 import { assertGitAllowed, type GitScope } from "./git.js";
 import { vendorForRuntime } from "./config.js";
-import { loadReview, recordTimeline, requiredPasses, rereadBoundary } from "./load.js";
+import { loadReview, postingOrder, recordTimeline, requiredPasses, rereadBoundary } from "./load.js";
 import { manifestFromNameStatus, type ManifestPath } from "./manifest.js";
 import { CODEX_PROFILE_LOADS, codexTrustConfig, profilePath, renderProfile, type VendorName } from "./profile.js";
 import { seatCredentialArgs, withSeatToken } from "./seat-credentials.js";
@@ -143,12 +143,19 @@ export async function prepareSeat(request: PrepRequest): Promise<PrepReport> {
   if (!sameSha(state.head, expected)) {
     throw new Error(`head ${state.head} is not the expected ${expected}`);
   }
-  // A prepared record reads and ends at `expected`. Over an optional record at other SHAs that is an
-  // unmarked repeat, which check refuses, so it is left to the operator to write as a re-read.
-  const standing = pass.optional === true && pass.outcome.kind === "recorded" ? pass.outcome.record : undefined;
-  if (standing && !(sameSha(standing.input_sha, expected) && sameSha(standing.output_sha, expected))) {
-    throw new Error(`pass ${pass.id} already has a record ending at ${standing.output_sha}, and check refuses an unmarked repeat at ${expected}: ` +
-      `record it by hand as a re-read ("reread": true), whose output_sha advances past that record's`);
+  // A prepared record reads and ends at the head. Over an optional record, check accepts that only as a
+  // correction: the record has those SHAs already, and no later required pass holds it back. Anything
+  // else must be a re-read, which is left to the operator to write.
+  const standing = pass.optional === true && pass.outcome.kind === "recorded" ? pass.outcome : undefined;
+  if (standing) {
+    const slot = standing.postings.filter(({ replaces }) => replaces === undefined).at(-1);
+    const heldBack = requiredPasses(state.passes.slice(state.passes.indexOf(pass) + 1)).some(({ outcome }) =>
+      outcome.kind === "recorded" && (!slot?.record.reread || postingOrder(outcome.posting, slot) > 0));
+    const { input_sha, output_sha } = standing.record;
+    if (heldBack || [input_sha, output_sha].some((sha) => sha.toLowerCase() !== state.head.toLowerCase())) {
+      throw new Error(`pass ${pass.id} already has a record ending at ${output_sha}, and check refuses an unmarked repeat at ${expected}: ` +
+        `record it by hand as a re-read ("reread": true), whose output_sha advances past that record's`);
+    }
   }
 
   const installs = state.config.installs;

@@ -900,6 +900,18 @@ describe("prep with an optional pass", () => {
     }
   });
 
+  it("refuses an optional repeat at the recorded SHA once a later required pass has recorded, but not a re-read's correction", async () => {
+    const made = origin();
+    const plan = (change: Partial<SeatRecord> = {}): SeatRecord => ({ ...seat("plan", made.second), schema_version: "1.2", ...change });
+    await expect(prep({
+      head: made.second, url: made.url, root: path.join(made.dir, "held"), pass: "plan", records: [plan(), seat("0", made.second)],
+    })).rejects.toThrow(`pass plan already has a record ending at ${made.second}, and check refuses an unmarked repeat at ${made.second}`);
+    // The re-read was posted after the required passes, so none of them holds its correction back.
+    const records = [plan({ input_sha: made.first, output_sha: made.first }), seat("0", made.first), seat("2", made.second), plan({ reread: true })];
+    const report = await prep({ head: made.second, url: made.url, root: path.join(made.dir, "reread"), pass: "plan", records });
+    expect(JSON.parse(readFileSync(report.stamp, "utf8"))).toMatchObject({ pass: "plan", expected_sha: made.second });
+  });
+
   it("leaves a required pass's repeat as it was: prep stamps it at the head", async () => {
     const made = origin();
     const report = await prep({ head: made.second, url: made.url, root: path.join(made.dir, "seats"), pass: "0", records: [seat("0", made.first)] });
