@@ -20,6 +20,10 @@ export function parseConfig(value: unknown): Config {
       ? "required" as const
       : optionalBoolean(pass.coverage, `config.passes[${index}].coverage`, ' or "required"');
     const optional = optionalBoolean(pass.optional, `config.passes[${index}].optional`);
+    // An optional record joins no other pass's chain, so a pass that writes would move the head the next pass reads.
+    if (optional === true && seatKind !== "read-only" && seatKind !== "none") {
+      throw new Error(`config.passes[${index}].optional needs seat_kind read-only or none`);
+    }
     return {
       id: pass.id,
       role: pass.role,

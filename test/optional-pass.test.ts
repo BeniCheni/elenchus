@@ -444,8 +444,28 @@ describe("configuration", () => {
 
   it("needs a pass that is not optional", () => {
     const raw = base();
-    raw.passes = raw.passes.map((pass) => ({ ...pass, optional: true }));
+    raw.passes = raw.passes.map((pass) => ({ ...pass, seat_kind: "read-only", optional: true }));
     expect(() => parseConfig(raw)).toThrow("config.passes must have a pass that is not optional");
+  });
+
+  it("refuses an optional pass that writes, or that names no seat kind, and accepts one that reads or has no seat", () => {
+    const writing = base();
+    writing.passes[3]!.optional = true;
+    expect(writing.passes[3]!.seat_kind).toBe("writing");
+    expect(() => parseConfig(writing)).toThrow("config.passes[3].optional needs seat_kind read-only or none");
+    const unnamed = base();
+    delete unnamed.passes[1]!.seat_kind;
+    unnamed.passes[1]!.optional = true;
+    expect(() => parseConfig(unnamed)).toThrow("config.passes[1].optional needs seat_kind read-only or none");
+    for (const seatKind of ["read-only", "none"]) {
+      const allowed = base();
+      allowed.passes[2] = { ...allowed.passes[2]!, seat_kind: seatKind, optional: true };
+      expect(parseConfig(allowed).passes[2]).toMatchObject({ seat_kind: seatKind, optional: true });
+    }
+    // A pass that writes is still accepted when it is not optional, with `optional: false` too.
+    const required = base();
+    required.passes[3]!.optional = false;
+    expect(parseConfig(required).passes[3]).toMatchObject({ seat_kind: "writing", optional: false });
   });
 
   it("does not let the finding flow or the gate name an optional pass", () => {
