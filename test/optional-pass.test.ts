@@ -438,6 +438,27 @@ function failing(inner: GhClient, base: string, tip: string, message: string): G
   };
 }
 
+describe("handoff credit when the vendor of the optional pass also has a commit", () => {
+  it("still earns the trailer through the commit, with or without the plan record", async () => {
+    const middle = "d".repeat(40);
+    const graph: Record<string, Node> = {
+      [BASE]: { parents: [], author: CLAUDE },
+      [middle]: { parents: [BASE], author: "Codex <noreply@openai.com>" },
+      [HEAD]: { parents: [middle], author: CLAUDE },
+    };
+    const codexPlan = handoffPlan({
+      runtime: "Codex",
+      model: { requested: "gpt-6.2-sol", observed: "gpt-6.2-sol", source: "test" },
+      effort: { requested: "high", observed: "high", source: "test" },
+    });
+    const withPlan = await buildHandoff(handoffGh([codexPlan, ...handoffRecords()], [], graph), repo, 1, kickoffConfig());
+    const without = await buildHandoff(handoffGh(handoffRecords(), [], graph), repo, 1, kickoffConfig());
+    expect(without).toContain("Co-authored-by: Codex <noreply@openai.com>");
+    expect(withPlan).toBe(without);
+    expect(withPlan).not.toContain("Pass plan");
+  });
+});
+
 describe("a read that fails for an optional pass alone", () => {
   const withGate = () => config({ withGate: true });
   // The plan is posted last, at C, which is ahead of the head B: its ancestry read is the comparison C...B.
