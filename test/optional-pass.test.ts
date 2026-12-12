@@ -349,6 +349,28 @@ describe("authorize and handoff with an optional pass", () => {
   });
 });
 
+describe("the status text", () => {
+  it("marks an optional pass in each state the formatter can be handed, and no required pass", async () => {
+    const view = buildStatus((await read([], config({ plan: false }), A)).state);
+    const entry = (pass: string, state: "recorded" | "not_recorded" | "in_progress" | "rejected", optional: boolean) => ({
+      pass, role: "planning", seat: "PM", ...(optional ? { optional: true as const } : {}), state,
+      output_sha: state === "recorded" ? A : null, comment_url: null, reason: state === "rejected" ? "bad" : null,
+    });
+    const text = formatStatus({
+      ...view,
+      passes: [
+        entry("a", "recorded", true), entry("b", "in_progress", true), entry("c", "rejected", true), entry("d", "not_recorded", true),
+        entry("e", "recorded", false), entry("f", "in_progress", false), entry("g", "rejected", false), entry("h", "not_recorded", false),
+      ],
+    });
+    const markers = text.split("\n").filter((line) => line.startsWith("pass ")).map((line) => [line.split(":")[0], /\(optional\)/.test(line)]);
+    expect(markers).toEqual([
+      ["pass a", true], ["pass b", true], ["pass c", true], ["pass d", true],
+      ["pass e", false], ["pass f", false], ["pass g", false], ["pass h", false],
+    ]);
+  });
+});
+
 describe("a comment that names no pass, by a login that may post only the optional pass", () => {
   const PLANNER = "planner-login";
   const own = { record_authors: [PLANNER] };
@@ -477,6 +499,17 @@ describe("configuration", () => {
     gated.passes[2]!.optional = true;
     gated.gate = { ...gate, allowed_changes: { ...gate.allowed_changes, reread_pass: "1.5" } };
     expect(() => parseConfig(gated)).toThrow("config.gate.allowed_changes.reread_pass must not name an optional pass");
+  });
+
+  it("does not let the finding flow's carries or ruling name an optional pass either", () => {
+    const carries = base();
+    carries.passes[4]!.optional = true;
+    expect(carries.passes[4]!.id).toBe("2.5");
+    expect(() => parseConfig(carries)).toThrow("config.finding_flow.carries must not name an optional pass");
+    const ruling = base();
+    ruling.passes[5]!.optional = true;
+    expect(ruling.passes[5]!.id).toBe("3");
+    expect(() => parseConfig(ruling)).toThrow("config.finding_flow.ruling must not name an optional pass");
   });
 
   it("is in the example, which lists the planner pass first and reads as before for a review that has no record of it", () => {
