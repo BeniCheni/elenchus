@@ -36,6 +36,11 @@ export async function loadReview(
   configOverride?: Config,
   options: {
     ranges?: boolean;
+    /**
+     * Whether an optional pass's record is read against the commit graph (ancestry, range, manifest).
+     * Authorization and handoff pass false: a read that fails for a pass the review never needed stops neither.
+     */
+    optionalReads?: boolean;
     gateStatus?: boolean;
     /** The one base ref this read serves: a pull request against another stops before its configuration is read. */
     servedBase?: string;
@@ -71,6 +76,7 @@ export async function loadReview(
   const compared = await attachGit(gh, repo, pull.head.sha, baseSha, passes, config, compare, {
     ranges: options.ranges !== false && !pull.merged,
     merged: pull.merged === true,
+    optionalReads: options.optionalReads !== false,
   });
   const gateStatus = options.gateStatus && config.gate
     ? await readGateStatus(gh, repo, pull.head.sha, config.gate)
@@ -130,6 +136,8 @@ function parseAttempts(
 ): { attempts: Attempt[]; notices: Notice[]; unreadable: UnreadableEvent[] } {
   const ordered = [...comments].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id);
   const passOrder = new Map(config.passes.map(({ id }, index) => [id, index]));
+  // A record of an optional pass never holds back the correction of a pass the review needs.
+  const optionalPasses = new Set(config.passes.filter(({ optional }) => optional === true).map(({ id }) => id));
   const attempts: Attempt[] = [];
   const latestByPass = new Map<string, RecordedPosting>();
   // The posting that opened each pass's standing slot: a correction keeps the slot it replaces.
@@ -188,6 +196,12 @@ function parseAttempts(
     }
     const result = validateSeatRecord(value);
     const pass = passField(value);
+    // A complete record for a pass nobody configured, by a login that may post only an optional pass, is that
+    // login's mistyped plan: it counts against the optional pass, which `check` reports and no command refuses for.
+    if (pass !== null && !known.has(pass) && result.ok && postsOnlyOptional(config, login)) {
+      countUnreadable(unreadable, attempts, config, comment, `pass ${pass} is not configured`);
+      continue;
+    }
     if (pass !== null && (known.has(pass) || result.ok)) {
       if (!mayPost(login, pass)) {
         ignore(comment, login, pass);
@@ -204,7 +218,7 @@ function parseAttempts(
       // A re-read's slot opens after the earlier rounds, so only what later passes
       // recorded after that re-read holds its correction back.
       if (replaces !== undefined && position !== undefined &&
-          [...latestByPass].some(([id, later]) => (passOrder.get(id) ?? -1) > position &&
+          [...latestByPass].some(([id, later]) => (passOrder.get(id) ?? -1) > position && !optionalPasses.has(id) &&
             (!slot?.record.reread || postingOrder(later, slot) > 0))) {
         reason = "a repeat after a later pass has recorded must be marked as a re-read";
       }
@@ -287,6 +301,16 @@ function passField(value: unknown): string | null {
   return null;
 }
 
+function mayPostPass(config: Config, login: string, pass: { record_authors?: string[] }): boolean {
+  return (pass.record_authors ?? config.record_authors).includes(login);
+}
+
+/** A login that may post at least one optional pass and no pass the review needs. */
+function postsOnlyOptional(config: Config, login: string): boolean {
+  return !config.passes.some((pass) => pass.optional !== true && mayPostPass(config, login, pass)) &&
+    config.passes.some((pass) => pass.optional === true && mayPostPass(config, login, pass));
+}
+
 function countUnreadable(
   unreadable: UnreadableEvent[],
   attempts: Attempt[],
@@ -294,9 +318,18 @@ function countUnreadable(
   comment: GhComment,
   reason: string,
 ): void {
-  const open = config.passes.find((pass) => !attempts.some((attempt) => attempt.pass === pass.id && attempt.valid));
+  const open = config.passes.find((pass) => pass.optional !== true &&
+    !attempts.some((attempt) => attempt.pass === pass.id && attempt.valid));
+  const login = comment.user?.login ?? "";
+  const mayPost = (pass: { record_authors?: string[] }) => mayPostPass(config, login, pass);
   // A record that names no pass counts against the first open pass only when its poster may post that pass.
-  const target = open && (open.record_authors ?? config.record_authors).includes(comment.user?.login ?? "") ? open.id : null;
+  // An optional pass is never that pass: a record with no name was not written for a pass the review can do without.
+  let target = open && mayPost(open) ? open.id : null;
+  // A poster who may post only optional passes wrote for one of them, so the comment counts against that
+  // pass, which `check` reports and no command refuses for.
+  if (target === null && postsOnlyOptional(config, login)) {
+    target = config.passes.find((pass) => pass.optional === true && mayPost(pass))?.id ?? null;
+  }
   unreadable.push({ commentUrl: comment.html_url, reason, target });
   if (target === null) return;
   attempts.push(failedAttempt(comment, target, reason));
@@ -316,8 +349,11 @@ function listedUnreadable(events: UnreadableEvent[], passes: PassState[]): Unrea
   return listed;
 }
 
-function passState(pass: { id: string; role: string; seat: string }, attempts: Attempt[]): PassState {
-  const base = { id: pass.id, role: pass.role, seat: pass.seat, outputIsAncestor: null, range: null, resolveError: null };
+function passState(pass: { id: string; role: string; seat: string; optional?: boolean }, attempts: Attempt[]): PassState {
+  const base = {
+    id: pass.id, role: pass.role, seat: pass.seat, ...(pass.optional === true ? { optional: true as const } : {}),
+    outputIsAncestor: null, range: null, resolveError: null,
+  };
   const valid = attempts.filter(
     (attempt): attempt is Attempt & { record: SeatRecord } => attempt.valid && attempt.record !== null,
   );
@@ -369,10 +405,32 @@ export function postingOrder(a: RecordedPosting, b: RecordedPosting): number {
   return a.createdAt.localeCompare(b.createdAt) || a.id - b.id;
 }
 
+/**
+ * The postings of the passes the review needs, in the order they were posted. An optional pass's
+ * postings stand outside it, so they are never the previous or the last record of a pass that needs one.
+ */
 export function recordTimeline(passes: PassState[]): RecordedPosting[] {
   return passes
+    .filter(({ optional }) => optional !== true)
     .flatMap(({ outcome }) => outcome.kind === "recorded" ? outcome.history : [])
     .sort(postingOrder);
+}
+
+/** The passes the review needs: every pass that is not optional, in configured order. */
+export function requiredPasses(passes: PassState[]): PassState[] {
+  return passes.filter(({ optional }) => optional !== true);
+}
+
+/**
+ * The timeline with one optional pass's own postings placed in it, to hold their SHAs to the records around them.
+ * The required passes' side is every posting each made, not its trimmed history, so a legacy repeat posted later
+ * cannot take away the record that stood when an optional record was posted. A correction keeps the slot it replaces.
+ */
+export function timelineWith(passes: PassState[], pass: PassState): RecordedPosting[] {
+  const required = requiredPasses(passes).flatMap(({ outcome }) =>
+    outcome.kind === "recorded" ? outcome.postings.filter(({ replaces }) => replaces === undefined) : []);
+  const own = pass.outcome.kind === "recorded" ? pass.outcome.history : [];
+  return [...required, ...own].sort(postingOrder);
 }
 
 function isBefore(attempt: Attempt, other: Attempt): boolean {
@@ -434,7 +492,7 @@ async function attachGit(
   passes: PassState[],
   config: Config,
   compare: CompareCommits,
-  options: { ranges: boolean; merged: boolean },
+  options: { ranges: boolean; merged: boolean; optionalReads: boolean },
 ): Promise<{ passes: PassState[]; inProgressPass: string | null; headPast: ReviewState["headPast"] }> {
   const isAncestorOrEqual = async (ancestor: string, descendant: string): Promise<boolean> => {
     if (sameSha(ancestor, descendant)) return true;
@@ -445,7 +503,7 @@ async function attachGit(
   const timeline = recordTimeline(passes);
   const next: PassState[] = [];
   for (const pass of passes) {
-    if (!options.ranges || pass.outcome.kind !== "recorded") {
+    if (!options.ranges || pass.outcome.kind !== "recorded" || (pass.optional === true && !options.optionalReads)) {
       next.push(pass);
       continue;
     }
@@ -455,7 +513,9 @@ async function attachGit(
       record.coverage.reviewed_paths !== undefined
     );
     try {
-      const resolveError = await rereadChainError(pass.outcome.history, timeline, isAncestorOrEqual);
+      const resolveError = await rereadChainError(
+        pass.outcome.history, pass.optional === true ? timelineWith(passes, pass) : timeline, isAncestorOrEqual,
+      );
       const outputIsAncestor = await isAncestorOrEqual(record.output_sha, head);
       const range = await seatRange(record, baseSha, compare);
       const coverageManifest = wantsManifest
@@ -475,7 +535,7 @@ async function attachGit(
     }
   }
 
-  const firstGap = next.find((pass) => pass.outcome.kind !== "recorded");
+  const firstGap = next.find((pass) => pass.optional !== true && pass.outcome.kind !== "recorded");
   let inProgressPass: string | null = null;
   let headPast: ReviewState["headPast"] = null;
   if (!options.merged && firstGap?.outcome.kind === "absent") {
@@ -487,7 +547,7 @@ async function attachGit(
     // Where a reviewed boundary stands, the head rule judges the commits after it instead.
     const last = writes ? undefined : rereadBoundary(config, next) ? undefined : timeline.at(-1)?.record;
     const previous = writes
-      ? (index > 0 ? next[index - 1] : undefined)
+      ? next.slice(0, index).filter(({ optional }) => optional !== true).at(-1)
       : next.find(({ id }) => id === last?.pass);
     if (previous?.outcome.kind === "recorded") {
       const output = last?.output_sha ?? previous.outcome.record.output_sha;

@@ -99,7 +99,7 @@ fields use all 40 hex digits.
 
 | Command | What it does |
 | --- | --- |
-| `elenchus status <pr>` | Where the review stands: each pass's record, output commit and comment, the next step, and, once every pass is recorded, whether the head still equals the last recorded output. It compares the head with the records, so the step it names is the re-read a moved head needs when that comes first. `--json` for machines. |
+| `elenchus status <pr>` | Where the review stands: each pass's record, output commit and comment, the next step, and, once every pass that is not optional is recorded, whether the head still equals the last recorded output of those passes. It compares the head with the records, so the step it names is the re-read a moved head needs when that comes first. `--json` for machines. |
 | `elenchus check <pr>` | Every rule, below. Prints `ok`, or one `FAIL`, `UNVERIFIED` or `NOTICE` line per problem. |
 | `elenchus prep <pr> <pass> --seat-keychain-service <name> [route flags]` | Prepares the seat's clone for the next pass, at the expected commit, with its installs, a deny profile in the vendor's own format, a stamp of the route and a coverage manifest; then prints the line that launches it. `--root` moves the seats from `~/.elenchus/seats`. |
 | `elenchus authorize <pr> [--dry-run] [--base <ref>] [--app-keychain-service <name>]` | Checks completeness, configured blockers, allowed head changes and required CI checks, then posts the success status as the configured App. It serves a pull request whose base is the repository's default branch, or the one base `--base` names. Dry-run prints the decision. |
@@ -137,22 +137,22 @@ operator reads who posted each pass before allowing the key.
 
 | Rule | What it holds a record to |
 | --- | --- |
-| `sequence` | Earlier passes have records posted in order. Re-reads retain the original pass position. |
+| `sequence` | Earlier passes that are not optional have records posted in order. Re-reads retain the original pass position. |
 | `schema` | The record validates against its declared version. |
 | `pass` | The record names a configured pass. |
 | `pr` | The record names the pull request it is posted on. |
-| `sha-chain` | Each pass starts from the previous recorded pass's output (a re-read may start after it), and every output is in the head's history. |
+| `sha-chain` | Each pass starts from the previous recorded pass's output (a re-read may start after it), and every output is in the head's history. An optional pass is held to the records of passes that are not optional posted before it, and no other pass's chain runs through its record. |
 | `commits` | A writing pass lists exactly the commits it added. The record of a pass that does not write, one whose `seat_kind` is `read-only` or `none`, lists none. A pass with no `seat_kind` is not held to this. |
 | `route` | The observed model and effort are ones the configuration accepts for what was requested, and an observed value names its source; a source of `"not reported"` belongs to a `null` observation, so beside a value it fails. A pass with a `route` of its own records a listed runtime and requests a listed model and effort. |
 | `authors` | The record's runtime is a configured vendor, and its commits carry that vendor's identity. |
 | `posted_by` | The record's `posted_by` is the comment's author. |
 | `retries` | A rejected record goes back to its seat, and is escalated to a person past `retry_cap` failed attempts; a record's `retries` matches the failures its comments show. |
-| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. The standing synthesis or ruling and every record in its replacement chain, the original included, are one round. With `finding_flow.carry_every_id`, every record of a carrying pass and of the ruling, earlier rounds included, also repeats every ID in every record posted before it, whichever pass first carried it and whichever round it was; a record a correction replaced is left out, and the correction is held in its place, to the IDs posted before the record that opened its round. |
+| `finding-carry` | Each carrying pass repeats the opener's IDs. The standing synthesis also carries IDs from earlier synthesis rounds and ruling records posted before it. The standing ruling carries IDs from earlier ruling rounds posted after the standing synthesis. An optional pass's records are in none of these. The standing synthesis or ruling and every record in its replacement chain, the original included, are one round. With `finding_flow.carry_every_id`, every record of a carrying pass and of the ruling, earlier rounds included, also repeats every ID in every record posted before it, whichever pass first carried it and whichever round it was; a record a correction replaced is left out, and the correction is held in its place, to the IDs posted before the record that opened its round. |
 | `coverage` | For passes marked `coverage`, the record accounts for every path in the diff. Named reviewed paths must match the manifest without gaps or overlap. A record that reports no coverage is UNVERIFIED under `true` and fails under `"required"`. On a merged pull request no paths are counted, and only the `"required"` failure remains. |
 | `head` | Commits after the last review fall within the configured allowed set or need a re-read. With no reviewed boundary to judge them, a head past the last record's output fails when the next pass does not write. |
 | `ci` | When the head has moved past the reviewed boundary, each configured check is successful at that head and comes from its required App when pinned. |
 
-`authorize` also requires all configured passes to have valid records, enforces configured
+`authorize` also requires every pass that is not optional to have a valid record, enforces configured
 UNVERIFIED blockers, requires full output SHAs for the head decision, and checks CI even at
 the reviewed head. It requires a schema v1.2 standing synthesis and a schema v1.2 ruling
 posted after it. The historical v1.1 replay records on PR 1 therefore fail authorization.
@@ -163,7 +163,7 @@ a status other than `contested`. After any earlier pass without a valid record, 
 the pass that needs a v1.2 record for authorization when a gate is configured, or sends the
 review to the ruling pass when the ruling is missing, stale or leaves findings unsettled.
 Only `authorize` checks whether the gate meets its configuration requirements.
-A standing synthesis is stale once an earlier pass posts a record after it: `status` then
+A standing synthesis is stale once an earlier pass that is not optional posts a record after it: `status` then
 names the synthesis pass, and `authorize` refuses until the synthesis and the ruling re-read.
 A correction of the synthesis at its old SHAs does not make it current: it is the comment the
 line names, and its round is still as old as the record that opened it.
@@ -172,8 +172,12 @@ a re-read, or the head is past the last record with no boundary to judge it, `st
 that pass unless an earlier step is still open.
 A same-SHA replacement under schema
 v1.2 must precede any standing
-record from a later configured pass, except that a re-read's correction waits only for the
-later passes that recorded after that re-read. `authorize` reports accepted replacements
+record from a later configured pass that is not optional, except that a re-read's correction waits only for the
+later configured passes that are not optional and recorded after that re-read. The order is the configured one,
+not the posting order, and it holds for an optional pass too: a pass listed before the passes the review needs,
+such as a planner's, takes no unmarked repeat once any of those has recorded, unless the repeat corrects its
+marked re-read, which waits only for those that recorded after that re-read. A repeat that advances must be
+marked as a re-read. `authorize` reports accepted replacements
 with both comment IDs. People choose different vendors for the build and the cold review; that
 separation is a human review rule, not a configuration setting.
 
@@ -191,8 +195,8 @@ This applies to bots and people: a person's status can carry an App's integratio
 posted with that App's user token. This display limitation adds no check rule or authorize
 blocker. When the context has no status, the gate line says `no status`.
 
-`prep` refuses an earlier missing record, unexpected head, unconfigured route, ineligible vendor,
-open seat or fork. When the configured review pass has a standing record and the head has moved,
+`prep` refuses an earlier missing record of a pass that is not optional, unexpected head, unconfigured route, ineligible vendor,
+open seat or fork. An optional pass's open seat stops only a prep of that pass, its expected head is the output of the last record of a pass that is not optional, and it takes no `next_route`, so its route is always given. A prep of it is also refused when `check` would refuse an unmarked repeat over its standing record, because that record is at other SHAs or a later configured pass that is not optional holds it back: the repeat must then be a marked re-read, written by hand. When the configured review pass has a standing record and the head has moved,
 `prep` for that pass expects the current head and writes `reread: true` in its stamp.
 
 ## Configuration
@@ -236,7 +240,7 @@ green). Each is required only by the command that uses it.
 [`examples/kickoff.elenchus.json`](examples/kickoff.elenchus.json) is one adopter's complete
 file.
 
-A pass can carry three more fields:
+A pass can carry four more fields:
 
 - `coverage` is `true` or `"required"`. Under `"required"` a record that reports no coverage
   fails `check`; under `true` it is UNVERIFIED, and stops `authorize` only when
@@ -253,6 +257,18 @@ A pass can carry three more fields:
   vendor table still decides whether what was observed counts as what was requested. Without
   it, a pass may run under any configured runtime and request any model or effort its vendor
   table lists.
+- `optional` is `true` for a pass the review can go without, such as a planner's. It is never the
+  first gap or the last pass, and `status`, `authorize`, `handoff` and the gate neither need its
+  record nor wait for it. The review is complete when every pass that is not optional has a
+  record, whether or not the optional pass has one, and its record earns its vendor no `handoff`
+  line or trailer. `authorize` and `handoff` read none of its record from the commit graph, so a read
+  that fails for it alone stops neither; `check` still reads it. A record it has is checked like any other (schema, route, the commits
+  of a read-only seat, record authors, SHA order), and `check` reports a fault in it, but the
+  fault refuses neither `authorize` nor `handoff`. The same holds for a comment by a login that
+  may post only optional passes and names no pass the review knows. Its record is held to the
+  records of passes that are not optional posted before it, and joins no other pass's SHA chain
+  or finding carry. An optional pass must have `seat_kind` `read-only` or `none`. At least one
+  pass must not be optional, and `finding_flow` and `gate` may not name an optional pass.
 
 Handoff writes the merge's opening words itself: `gh pr merge`, the reviewed pull request, and
 `--repo` with the repository the block tags. `handoff.merge_args` lists the words that follow,
@@ -269,11 +285,13 @@ merges. A value that may begin with a dash goes in one entry with its flag, as i
 `--subject={merge_message}`. Handoff also refuses `handoff.merge_command`, the shell template
 earlier versions read, and names `merge_args` in its place; `status` and `check` still load a
 file that carries it. The rest of the list is the adopter's own. The body is one
-argument, as `{merge_message}` is for the subject. Each line names the configured
-pass, role and seat, followed by the standing record's runtime, model and effort. A re-read
+argument, as `{merge_message}` is for the subject. Each line names a configured pass that is not
+optional, with its role and seat, followed by the standing record's runtime, model and effort. A re-read
 uses the latest record and includes the number of valid records for that pass. A missing
 observation carries the request and its source. The trailers use the first configured author
-of each vendor with a PR commit or a standing record, in vendor order. Vendors with an
+of each vendor with a PR commit or a standing record of a pass that is not optional, in vendor order.
+A record of an optional pass earns its vendor neither a line nor a trailer, so a vendor whose only
+record is the planner's gets one only through a commit in the PR. Vendors with an
 empty authors list contribute no trailer.
 
 Elenchus folds runs of control characters in the record and changelog values to one space and refuses handoff templates or green commands that contain them.

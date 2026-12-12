@@ -1,6 +1,6 @@
 import type { GhClient } from "./gh.js";
 import { vendorForRuntime } from "./config.js";
-import { loadReview } from "./load.js";
+import { loadReview, requiredPasses } from "./load.js";
 import { buildCheck } from "./report.js";
 import { formatCheck } from "./format.js";
 import { shellQuote } from "./quote.js";
@@ -14,7 +14,7 @@ export async function buildHandoff(
   config?: Config,
   subjectOverride?: string,
 ): Promise<string> {
-  const state = await loadReview(gh, repo, pr, config);
+  const state = await loadReview(gh, repo, pr, config, { optionalReads: false });
   const handoff = state.config.handoff;
   if (!handoff) throw new Error("config has no handoff");
   const mergeArgs = mergeArguments(handoff);
@@ -24,7 +24,7 @@ export async function buildHandoff(
   mergeArgs.forEach((arg, i) => checkTemplate(`merge_args[${i}]`, arg));
   handoff.green.forEach((command, i) => checkTemplate(`green[${i}]`, command));
   const standingVendors = new Set<string>();
-  const lines = state.passes.map(({ id, role, seat, outcome }) => {
+  const lines = requiredPasses(state.passes).map(({ id, role, seat, outcome }) => {
     if (outcome.kind !== "recorded") throw new Error(`no valid record for pass ${id}`);
     const { runtime, model, effort } = outcome.record;
     const holder = vendorForRuntime(state.config, runtime);
@@ -33,11 +33,13 @@ export async function buildHandoff(
     return oneLine(`Pass ${id} — ${role}, seat ${seat} — ${runtime}, model ${routeValue(model)}, effort ${routeValue(effort)}${count}`);
   });
   const items = buildCheck(state);
-  const failures = items.filter((item) => item.severity === "fail");
+  // An optional pass's record is checked by check, and no failure of it stops the handoff of a review that never needed it.
+  const optional = new Set(state.passes.filter((pass) => pass.optional === true).map(({ id }) => id));
+  const failures = items.filter((item) => item.severity === "fail" && (item.pass === undefined || !optional.has(item.pass)));
   if (failures.length > 0) {
     throw new Error(`check failed:\n${formatCheck(failures).trimEnd()}`);
   }
-  const last = state.passes[state.passes.length - 1];
+  const last = requiredPasses(state.passes).at(-1);
   const lastOutput = last?.outcome.kind === "recorded" ? last.outcome.record.output_sha : "";
   if (!lastOutput || !sameSha(state.head, lastOutput)) {
     throw new Error(`head ${state.head} is not the last recorded output_sha ${lastOutput || "none"}`);

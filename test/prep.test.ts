@@ -786,6 +786,153 @@ describe("prep refusals", () => {
   });
 });
 
+describe("prep with an optional pass", () => {
+  const optionalBefore = (id: string): Config => {
+    const configured = config();
+    const index = configured.passes.findIndex((pass) => pass.id === id);
+    configured.passes.splice(index, 0, { id: "mid", role: "optional", seat: "PM", seat_kind: "read-only", optional: true });
+    return configured;
+  };
+
+  it("takes the confirmed route from the nearest earlier required pass, not from a recorded optional pass between", async () => {
+    const made = origin();
+    const root = path.join(made.dir, "seats");
+    const route = (effort: string, confirmed_by: string) =>
+      ({ runtime: "Claude Code", model: "claude-fable-5-2", effort, recommended_by: "planner", confirmed_by });
+    // The optional pass has recorded and offers a different effort and confirmer than the required pass before it does.
+    const report = await prepareSeat({
+      seatKeychainService: seatService,
+      gh: client(made.second, [
+        seat("0", made.second),
+        { ...seat("1", made.second), schema_version: "1.2", next_route: route("medium", "maintainer") },
+        { ...seat("mid", made.second), schema_version: "1.2", next_route: route("high", "wrong") },
+      ]),
+      repo: "BeniCheni/elenchus", pr: 3, pass: "1.5", runtime: "", model: "", effort: "", confirmedBy: "",
+      root, config: optionalBefore("1.5"), cloneUrl: made.url, run: runner(root, "1.5"),
+    });
+    expect(JSON.parse(readFileSync(report.stamp, "utf8"))).toMatchObject({
+      pass: "1.5", expected_sha: made.second, effort: "medium", confirmed_by: "maintainer",
+      route_source: { runtime: "record", model: "record", effort: "record" },
+    });
+  });
+
+  it("does not count an optional pass as one that has no record", async () => {
+    const made = origin();
+    const root = path.join(made.dir, "seats");
+    const report = await prep({
+      head: made.second, url: made.url, root, pass: "1.5", records: [seat("0", made.second), seat("1", made.second)],
+      configOverride: optionalBefore("1.5"),
+    });
+    expect(report.seat).toContain("pr-3-pass-1.5");
+  });
+
+  const withRoute = (pass: string, sha: string): SeatRecord => ({
+    ...seat(pass, sha),
+    schema_version: "1.2",
+    next_route: { runtime: "Claude Code", model: "claude-fable-5-2", effort: "medium", recommended_by: "planner", confirmed_by: "maintainer" },
+  });
+
+  it("stamps the output_sha of the last record the review needs, which is the SHA check holds the optional record to", async () => {
+    const made = origin();
+    // The first-listed optional pass, with every required pass up to pass 1.5 recorded at the first commit and a commit pushed since.
+    const early = [seat("0", made.first), seat("1", made.first), seat("1.5", made.first)];
+    await expect(prep({ head: made.second, url: made.url, root: path.join(made.dir, "seats"), pass: "plan", records: early }))
+      .rejects.toThrow(`head ${made.second} is not the expected ${made.first}`);
+    // With no record at all, it reads the head.
+    const none = await prep({ head: made.second, url: made.url, root: path.join(made.dir, "seats-none"), pass: "plan" });
+    expect(JSON.parse(readFileSync(none.stamp, "utf8"))).toMatchObject({ pass: "plan", expected_sha: made.second });
+  });
+
+  it("follows the records posted before it, not its place in the list, when a pass that wrote is listed after it", async () => {
+    const made = origin();
+    const written = [
+      seat("0", made.first), seat("1", made.first), seat("1.5", made.first),
+      { ...seat("2", made.second), input_sha: made.first, commits: [made.second] },
+      seat("2.5", made.second),
+    ];
+    const report = await prep({
+      head: made.second, url: made.url, root: path.join(made.dir, "seats"), pass: "mid", records: written,
+      configOverride: optionalBefore("2"),
+    });
+    expect(JSON.parse(readFileSync(report.stamp, "utf8"))).toMatchObject({ pass: "mid", expected_sha: made.second });
+  });
+
+  it("does not spend the route confirmed for the next required pass on an optional pass listed before it", async () => {
+    const made = origin();
+    const root = path.join(made.dir, "seats");
+    const records = [seat("0", made.second), seat("1", made.second), withRoute("1.5", made.second)];
+    const request = (pass: string) => ({
+      seatKeychainService: seatService,
+      gh: client(made.second, records),
+      repo: "BeniCheni/elenchus", pr: 3, pass, runtime: "", model: "", effort: "", confirmedBy: "",
+      root, config: optionalBefore("2"), cloneUrl: made.url, run: runner(root, pass),
+    });
+    await expect(prepareSeat(request("mid"))).rejects.toThrow(
+      "prep requires --runtime, --model, --effort and --confirmed-by or a confirmed next_route",
+    );
+    const report = await prepareSeat(request("2"));
+    expect(JSON.parse(readFileSync(report.stamp, "utf8"))).toMatchObject({
+      pass: "2", route_source: { runtime: "record", model: "record", effort: "record" },
+    });
+  });
+
+  it("prepares an optional pass for its first record, and again at the SHA it already recorded", async () => {
+    const made = origin();
+    const first = await prep({ head: made.second, url: made.url, root: path.join(made.dir, "first"), pass: "plan", records: [seat("0", made.second)] });
+    expect(JSON.parse(readFileSync(first.stamp, "utf8"))).toMatchObject({ pass: "plan", expected_sha: made.second });
+    const again = await prep({
+      head: made.second, url: made.url, root: path.join(made.dir, "again"), pass: "plan",
+      records: [{ ...seat("plan", made.second), schema_version: "1.2" }],
+    });
+    expect(JSON.parse(readFileSync(again.stamp, "utf8"))).toMatchObject({ pass: "plan", expected_sha: made.second });
+  });
+
+  it("refuses to prepare an optional repeat at another SHA, which check refuses unless it is a marked re-read", async () => {
+    const made = origin();
+    const stale: SeatRecord = { ...seat("plan", made.first), schema_version: "1.2" };
+    // With a required pass recorded at the head, and with none recorded at all.
+    for (const [name, records] of [["after", [stale, seat("0", made.second)]], ["alone", [stale]]] as const) {
+      const root = path.join(made.dir, name);
+      await expect(prep({ head: made.second, url: made.url, root, pass: "plan", records: [...records] })).rejects.toThrow(
+        `pass plan already has a record ending at ${made.first}, and check refuses an unmarked repeat at ${made.second}: record it by hand as a re-read ("reread": true)`,
+      );
+      expect(existsSync(path.join(root, "BeniCheni/elenchus/pr-3-pass-plan"))).toBe(false);
+    }
+  });
+
+  it("refuses an optional repeat at the recorded SHA once a later required pass has recorded, but not a re-read's correction", async () => {
+    const made = origin();
+    const plan = (change: Partial<SeatRecord> = {}): SeatRecord => ({ ...seat("plan", made.second), schema_version: "1.2", ...change });
+    await expect(prep({
+      head: made.second, url: made.url, root: path.join(made.dir, "held"), pass: "plan", records: [plan(), seat("0", made.second)],
+    })).rejects.toThrow(`pass plan already has a record ending at ${made.second}, and check refuses an unmarked repeat at ${made.second}`);
+    // The re-read was posted after the required passes, so none of them holds its correction back.
+    const records = [plan({ input_sha: made.first, output_sha: made.first }), seat("0", made.first), seat("2", made.second), plan({ reread: true })];
+    const report = await prep({ head: made.second, url: made.url, root: path.join(made.dir, "reread"), pass: "plan", records });
+    expect(JSON.parse(readFileSync(report.stamp, "utf8"))).toMatchObject({ pass: "plan", expected_sha: made.second });
+  });
+
+  it("leaves a required pass's repeat as it was: prep stamps it at the head", async () => {
+    const made = origin();
+    const report = await prep({ head: made.second, url: made.url, root: path.join(made.dir, "seats"), pass: "0", records: [seat("0", made.first)] });
+    expect(JSON.parse(readFileSync(report.stamp, "utf8"))).toMatchObject({ pass: "0", expected_sha: made.second });
+  });
+
+  it("is not stopped by an optional pass's open seat, which stops only a prep of that pass", async () => {
+    const made = origin();
+    const root = path.join(made.dir, "seats");
+    const open = path.join(root, "BeniCheni/elenchus/pr-3-pass-plan");
+    mkdirSync(open, { recursive: true });
+    const report = await prep({ head: made.second, url: made.url, root, pass: "0" });
+    expect(report.seat).toContain("pr-3-pass-0");
+    // Its own seat, open, still stops a prep of the optional pass itself.
+    const second = path.join(made.dir, "other-seats");
+    const own = path.join(second, "BeniCheni/elenchus/pr-3-pass-plan");
+    mkdirSync(own, { recursive: true });
+    await expect(prep({ head: made.second, url: made.url, root: second, pass: "plan" })).rejects.toThrow(openSeatMessage("plan", own));
+  });
+});
+
 it("uses the preceding record's confirmed route with per-field flag overrides", async () => {
   const made = origin();
   const root = path.join(made.dir, "seats");
@@ -858,7 +1005,8 @@ it("prepares the configured re-read seat at the current head and marks the stamp
   const made = origin();
   const configured = config();
   const root = path.join(made.dir, "reread-seats");
-  const records = configured.passes.map(({ id }) => seat(id, made.first));
+  // The example's optional planner pass holds no record here: this review is of the passes it needs.
+  const records = configured.passes.filter(({ optional }) => !optional).map(({ id }) => seat(id, made.first));
   const report = await prepareSeat({
     gh: client(made.second, records, made.first), repo: "BeniCheni/elenchus", pr: 3,
     pass: "2.5", root, config: configured, cloneUrl: made.url, seatKeychainService: seatService,
