@@ -173,9 +173,11 @@ that pass unless an earlier step is still open.
 A same-SHA replacement under schema
 v1.2 must precede any standing
 record from a later configured pass that is not optional, except that a re-read's correction waits only for the
-later passes that recorded after that re-read. The order is the configured one, not the posting order, and it
-holds for an optional pass too: a pass listed before the passes the review needs, such as a planner's, takes no
-unmarked repeat once any of them has recorded, and a repeat that advances must be marked as a re-read. `authorize` reports accepted replacements
+later configured passes that are not optional and recorded after that re-read. The order is the configured one,
+not the posting order, and it holds for an optional pass too: a pass listed before the passes the review needs,
+such as a planner's, takes no unmarked repeat once any of those has recorded, unless the repeat corrects its
+marked re-read, which waits only for those that recorded after that re-read. A repeat that advances must be
+marked as a re-read. `authorize` reports accepted replacements
 with both comment IDs. People choose different vendors for the build and the cold review; that
 separation is a human review rule, not a configuration setting.
 

@@ -372,6 +372,16 @@ describe("a correction of an optional record follows the configured order", () =
     expect(fails(placed.check)).toEqual([expect.stringMatching(/^FAIL schema pass plan \S+ a re-read requires a later output_sha$/)]);
   });
 
+  it("is not held back by a later optional pass", async () => {
+    const two = shapeConfig({
+      passes: (passes) => void passes.splice(0, 0, { ...PLAN }, { ...PLAN, id: "other" }),
+      top: { vendors },
+    });
+    const placed = await read([plan(A), rec("other", A, A, [], { model: SONNET }), plan(A), ...required()], two, B);
+    expect(placed.check).toContain("NOTICE record replacement pass plan comment 3 replaces comment 1 at the same SHAs");
+    expect(fails(placed.check)).toEqual([]);
+  });
+
   it("is accepted for a pass listed after the passes the review needs", async () => {
     const placed = await read(twice({}), config({ plan: 6 }), B);
     expect(placed.check).toContain("NOTICE record replacement pass plan comment 8 replaces comment 7 at the same SHAs");

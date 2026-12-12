@@ -116,7 +116,8 @@ An unmarked repeat of a pass at the same input and output commits, under schema 
 replaces the **standing record** in its place and keeps every finding ID of that record. It is
 accepted only while no later configured pass that is not optional has a record, or, when it corrects a **re-read**,
 while no later pass that is not optional has recorded after that re-read; after that, a repeat must be a **re-read**.
-The order is the configured one: an optional pass listed first cannot be corrected once any pass after it has recorded.
+The order is the configured one: an optional pass listed first cannot be corrected once a pass that is not optional, listed
+after it, has recorded, except that a correction of its marked **re-read** waits only for those that recorded after that re-read.
 
 **SHA chain**:
 The line of commits a review's records describe. Each pass starts from the commit where the
