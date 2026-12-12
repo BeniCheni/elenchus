@@ -14,7 +14,7 @@ export async function buildHandoff(
   config?: Config,
   subjectOverride?: string,
 ): Promise<string> {
-  const state = await loadReview(gh, repo, pr, config);
+  const state = await loadReview(gh, repo, pr, config, { optionalReads: false });
   const handoff = state.config.handoff;
   if (!handoff) throw new Error("config has no handoff");
   const mergeArgs = mergeArguments(handoff);

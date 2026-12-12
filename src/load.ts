@@ -36,6 +36,11 @@ export async function loadReview(
   configOverride?: Config,
   options: {
     ranges?: boolean;
+    /**
+     * Whether an optional pass's record is read against the commit graph (ancestry, range, manifest).
+     * Authorization and handoff pass false: a read that fails for a pass the review never needed stops neither.
+     */
+    optionalReads?: boolean;
     gateStatus?: boolean;
     /** The one base ref this read serves: a pull request against another stops before its configuration is read. */
     servedBase?: string;
@@ -71,6 +76,7 @@ export async function loadReview(
   const compared = await attachGit(gh, repo, pull.head.sha, baseSha, passes, config, compare, {
     ranges: options.ranges !== false && !pull.merged,
     merged: pull.merged === true,
+    optionalReads: options.optionalReads !== false,
   });
   const gateStatus = options.gateStatus && config.gate
     ? await readGateStatus(gh, repo, pull.head.sha, config.gate)
@@ -464,7 +470,7 @@ async function attachGit(
   passes: PassState[],
   config: Config,
   compare: CompareCommits,
-  options: { ranges: boolean; merged: boolean },
+  options: { ranges: boolean; merged: boolean; optionalReads: boolean },
 ): Promise<{ passes: PassState[]; inProgressPass: string | null; headPast: ReviewState["headPast"] }> {
   const isAncestorOrEqual = async (ancestor: string, descendant: string): Promise<boolean> => {
     if (sameSha(ancestor, descendant)) return true;
@@ -475,7 +481,7 @@ async function attachGit(
   const timeline = recordTimeline(passes);
   const next: PassState[] = [];
   for (const pass of passes) {
-    if (!options.ranges || pass.outcome.kind !== "recorded") {
+    if (!options.ranges || pass.outcome.kind !== "recorded" || (pass.optional === true && !options.optionalReads)) {
       next.push(pass);
       continue;
     }

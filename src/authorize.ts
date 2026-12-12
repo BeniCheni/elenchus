@@ -48,7 +48,7 @@ export async function authorize(
   if (!repository.default_branch) throw new Error(`GitHub returned no default branch for ${repo}`);
   const defaultBranch = repository.default_branch;
   const servedBase = options.base ?? defaultBranch;
-  const state = await loadReview(gh, repo, pr, undefined, { servedBase }).catch((error: unknown) => {
+  const state = await loadReview(gh, repo, pr, undefined, { servedBase, optionalReads: false }).catch((error: unknown) => {
     if (error instanceof UnservedBaseError) return error;
     throw error;
   });

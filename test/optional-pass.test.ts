@@ -9,7 +9,7 @@ import { loadReview } from "../src/load.js";
 import { buildCheck, buildStatus } from "../src/report.js";
 import type { Config, GhComment, SeatRecord } from "../src/types.js";
 import { comment, fenced, graphGh, kickoffConfig, type Node } from "./graph.js";
-import { A, B, C, CLAUDE, Z, nodes, rec, review, roundOne, shapeConfig, type RawPass } from "./kickoff-shape.js";
+import { A, B, C, CLAUDE, Z, comments, nodes, rec, review, roundOne, shapeConfig, type RawPass } from "./kickoff-shape.js";
 
 const repo = "BeniCheni/elenchus";
 const PLAN: RawPass = { id: "plan", role: "planning", seat: "PM", seat_kind: "read-only", coverage: false, optional: true };
@@ -349,6 +349,70 @@ describe("authorize and handoff with an optional pass", () => {
   });
 });
 
+/** A client whose read of one comparison fails: with `Not Found` as GitHub answers an unknown commit, or `HTTP 502` as it does when it is down. */
+function failing(inner: GhClient, base: string, tip: string, message: string): GhClient {
+  return {
+    async get(path, options) {
+      if (path.startsWith(`/repos/${repo}/compare/${base}...${tip}`)) throw new Error(message);
+      return inner.get(path, options);
+    },
+  };
+}
+
+describe("a read that fails for an optional pass alone", () => {
+  const withGate = () => config({ withGate: true });
+  // The plan is posted last, at C, which is ahead of the head B: its ancestry read is the comparison C...B.
+  const lateRecords = () => [...required(), plan(C)];
+
+  it("stops neither authorize nor handoff, which read nothing of it, and still stops check", async () => {
+    const plain = await authorize(authorizeGh(required(), withGate(), B), repo, 1, { dryRun: true });
+    expect(plain.ok, formatCheck(plain.items)).toBe(true);
+    const down = failing(authorizeGh(lateRecords(), withGate(), B), C, B, "HTTP 502");
+    const seen: string[] = [];
+    const result = await authorize(down, repo, 1, { dryRun: true, onReview: ({ records }) => seen.push(...records.map(({ pass }) => pass)) });
+    expect(result.ok, formatCheck(result.items)).toBe(true);
+    // The standing record is still shown to the operator.
+    expect(seen).toContain("plan");
+    // check reads it like any record, so the failure reaches check.
+    await expect(loadReview(
+      failing(graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments: comments(lateRecords()) }), C, B, "HTTP 502"),
+      repo, 1, withGate(),
+    )).rejects.toThrow("HTTP 502");
+  });
+
+  it("is a failure of that record alone when the commit is unknown, for check, authorize and handoff", async () => {
+    const gh = failing(graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments: comments(lateRecords()) }), C, B, "Not Found");
+    const state = await loadReview(gh, repo, 1, withGate());
+    expect(fails(formatCheck(buildCheck(state))).every((line) => / pass plan /.test(line))).toBe(true);
+    const result = await authorize(failing(authorizeGh(lateRecords(), withGate(), B), C, B, "Not Found"), repo, 1, { dryRun: true });
+    expect(result.ok, formatCheck(result.items)).toBe(true);
+  });
+
+  it("is propagated when a pass the review needs fails to read, with the optional pass present or absent", async () => {
+    // Pass 2 builds A to B, so its range is the comparison A...B.
+    for (const records of [required(), lateRecords()]) {
+      const down = failing(authorizeGh(records, withGate(), B), A, B, "HTTP 502");
+      await expect(authorize(down, repo, 1, { dryRun: true })).rejects.toThrow("HTTP 502");
+    }
+  });
+
+  it("stops handoff neither, which builds the block it builds without the record", async () => {
+    // The plan was written at a commit pushed after the head, so its ancestry read is the comparison LATER...HEAD.
+    const later = "d".repeat(40);
+    const graph = { ...handoffNodes, [later]: { parents: [HEAD], author: CLAUDE } };
+    const plain = await buildHandoff(handoffGh(handoffRecords()), repo, 1, kickoffConfig());
+    const ahead = handoffPlan({ schema_version: "1.2", input_sha: later, output_sha: later });
+    const down = failing(handoffGh([ahead, ...handoffRecords()], [], graph), later, HEAD, "HTTP 502");
+    expect(await buildHandoff(down, repo, 1, kickoffConfig())).toBe(plain);
+  });
+
+  it("stops handoff when a pass it needs fails to read, with the plan present", async () => {
+    const records = handoffRecords().map((record) => record.pass === "2" ? { ...record, input_sha: BASE } : record);
+    const down = failing(handoffGh([handoffPlan({ schema_version: "1.2" }), ...records]), BASE, HEAD, "HTTP 502");
+    await expect(buildHandoff(down, repo, 1, kickoffConfig())).rejects.toThrow("HTTP 502");
+  });
+});
+
 describe("the status text", () => {
   it("marks an optional pass in each state the formatter can be handed, and no required pass", async () => {
     const view = buildStatus((await read([], config({ plan: false }), A)).state);
@@ -573,10 +637,10 @@ function handoffSeat(pass: string, change: Partial<SeatRecord> = {}): SeatRecord
 const handoffRecords = () => ["0", "1", "1.5", "2", "2.5", "3", "exec"].map((pass) => handoffSeat(pass));
 const handoffPlan = (change: Partial<SeatRecord> = {}) => handoffSeat("plan", change);
 
-function handoffGh(records: SeatRecord[], extra: GhComment[] = []): GhClient {
+function handoffGh(records: SeatRecord[], extra: GhComment[] = [], graph: Record<string, Node> = handoffNodes): GhClient {
   const comments = [...records.map((record, index) =>
     comment(index + 1, fenced(record), `2026-11-14T00:00:${String(index).padStart(2, "0")}Z`)), ...extra];
-  const inner = graphGh({ head: HEAD, baseSha: BASE, comments, nodes: handoffNodes });
+  const inner = graphGh({ head: HEAD, baseSha: BASE, comments, nodes: graph });
   const encoded = (text: string) => Buffer.from(text).toString("base64");
   return {
     async get(apiPath, options) {
