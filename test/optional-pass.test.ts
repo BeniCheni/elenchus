@@ -355,6 +355,37 @@ describe("the checks an optional record is held to", () => {
   });
 });
 
+describe("a correction of an optional record follows the configured order", () => {
+  const twice = (change: Partial<SeatRecord>) => [...required(), plan(B, { verdict: "first" }), plan(B, { verdict: "second", ...change })];
+
+  it("is refused for a pass listed first once the passes after it have recorded, though none was posted between the two", async () => {
+    const placed = await read(twice({}), config(), B);
+    expect(fails(placed.check)).toEqual([
+      expect.stringMatching(/^FAIL schema pass plan \S+ a repeat after a later pass has recorded must be marked as a re-read$/),
+    ]);
+    const outcome = placed.state.passes[0]!.outcome;
+    expect(outcome.kind === "recorded" && outcome.record.verdict).toBe("first");
+  });
+
+  it("cannot be made by marking the identical pair as a re-read, which must advance", async () => {
+    const placed = await read(twice({ reread: true }), config(), B);
+    expect(fails(placed.check)).toEqual([expect.stringMatching(/^FAIL schema pass plan \S+ a re-read requires a later output_sha$/)]);
+  });
+
+  it("is accepted for a pass listed after the passes the review needs", async () => {
+    const placed = await read(twice({}), config({ plan: 6 }), B);
+    expect(placed.check).toContain("NOTICE record replacement pass plan comment 8 replaces comment 7 at the same SHAs");
+    expect(fails(placed.check)).toEqual([]);
+  });
+
+  it("waits, for a marked re-read, only for the passes that recorded after that re-read", async () => {
+    const records = [plan(A), ...required().slice(0, 3), plan(B, { reread: true, verdict: "again" }), plan(B, { verdict: "fixed" }), ...required().slice(3)];
+    const placed = await read(records, config(), B);
+    expect(placed.check).toContain("NOTICE record replacement pass plan comment 6 replaces comment 5 at the same SHAs");
+    expect(fails(placed.check)).toEqual([]);
+  });
+});
+
 describe("the gate and the status read the last pass the review needs", () => {
   // No allowed_changes: the gate holds the head to the last pass's record, so which pass is last matters.
   const gated = (at: false | number) => shapeConfig({
