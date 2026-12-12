@@ -386,6 +386,48 @@ describe("a correction of an optional record follows the configured order", () =
   });
 });
 
+describe("an optional record is held to the required record in force when it was posted", () => {
+  /** A record from before schema v1.2: a repeat of it at new SHAs needs no re-read, and the latest one stands. */
+  const legacy = (pass: string, input: string, output: string): SeatRecord => {
+    const record = rec(pass, input, output);
+    delete (record as { schema_version?: string }).schema_version;
+    return record;
+  };
+  const planFails = (check: string) => fails(check).filter((line) => / pass plan /.test(line));
+  const chain = (input: string, previous: string, output: string) => expect.stringMatching(
+    new RegExp(`^FAIL sha-chain pass plan \\S+ input_sha ${input} is not the previous pass ${previous}'s output_sha ${output}$`),
+  );
+
+  it("still fails a record that was wrong then, after a later legacy posting of the pass before it", async () => {
+    const wrong = [legacy("0", A, A), plan(B)];
+    expect(planFails((await read(wrong, config(), B)).check)).toEqual([chain(B, "0", A)]);
+    expect(planFails((await read([...wrong, legacy("0", B, B)], config(), B)).check)).toEqual([chain(B, "0", A)]);
+  });
+
+  it("still accepts a record that was right then, after a later legacy posting of the pass before it", async () => {
+    expect(planFails((await read([legacy("0", A, A), plan(A), legacy("0", B, B)], config(), B)).check)).toEqual([]);
+    // The planner read B after pass 2 had written it, and a later legacy record of pass 2 ends at C.
+    const moved = [legacy("0", A, A), legacy("2", A, B), plan(B), legacy("2", A, C)];
+    expect(planFails((await read(moved, config(), C)).check)).toEqual([]);
+  });
+
+  it("holds a marked re-read to continue from the record in force, after a later legacy posting of that pass", async () => {
+    const reread = [plan(A), legacy("0", B, B), plan(A, { output_sha: C, reread: true, commits: [] })];
+    const message = expect.stringMatching(new RegExp(`^FAIL sha-chain pass plan \\S+ re-read input_sha ${A} does not continue from ${B}$`));
+    for (const records of [reread, [...reread, legacy("0", A, A)]]) {
+      const placed = await read(records, config(), C);
+      expect(planFails(placed.check).filter((line) => line.startsWith("FAIL sha-chain"))).toEqual([message]);
+    }
+  });
+
+  it("keeps a corrected record in the slot it replaces", async () => {
+    const records = [required()[0]!, required()[3]!, plan(B), required()[3]!];
+    const placed = await read(records, config(), B);
+    expect(placed.check).toContain("NOTICE record replacement pass 2 comment 4 replaces comment 2 at the same SHAs");
+    expect(planFails(placed.check)).toEqual([]);
+  });
+});
+
 describe("the gate and the status read the last pass the review needs", () => {
   // No allowed_changes: the gate holds the head to the last pass's record, so which pass is last matters.
   const gated = (at: false | number) => shapeConfig({

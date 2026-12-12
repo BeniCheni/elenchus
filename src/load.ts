@@ -421,10 +421,16 @@ export function requiredPasses(passes: PassState[]): PassState[] {
   return passes.filter(({ optional }) => optional !== true);
 }
 
-/** The timeline with one optional pass's own postings placed in it, to hold their SHAs to the records around them. */
+/**
+ * The timeline with one optional pass's own postings placed in it, to hold their SHAs to the records around them.
+ * The required passes' side is every posting each made, not its trimmed history, so a legacy repeat posted later
+ * cannot take away the record that stood when an optional record was posted. A correction keeps the slot it replaces.
+ */
 export function timelineWith(passes: PassState[], pass: PassState): RecordedPosting[] {
+  const required = requiredPasses(passes).flatMap(({ outcome }) =>
+    outcome.kind === "recorded" ? outcome.postings.filter(({ replaces }) => replaces === undefined) : []);
   const own = pass.outcome.kind === "recorded" ? pass.outcome.history : [];
-  return [...recordTimeline(passes), ...own].sort(postingOrder);
+  return [...required, ...own].sort(postingOrder);
 }
 
 function isBefore(attempt: Attempt, other: Attempt): boolean {
