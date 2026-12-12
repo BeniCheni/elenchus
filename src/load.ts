@@ -196,6 +196,12 @@ function parseAttempts(
     }
     const result = validateSeatRecord(value);
     const pass = passField(value);
+    // A complete record for a pass nobody configured, by a login that may post only an optional pass, is that
+    // login's mistyped plan: it counts against the optional pass, which `check` reports and no command refuses for.
+    if (pass !== null && !known.has(pass) && result.ok && postsOnlyOptional(config, login)) {
+      countUnreadable(unreadable, attempts, config, comment, `pass ${pass} is not configured`);
+      continue;
+    }
     if (pass !== null && (known.has(pass) || result.ok)) {
       if (!mayPost(login, pass)) {
         ignore(comment, login, pass);
@@ -295,6 +301,16 @@ function passField(value: unknown): string | null {
   return null;
 }
 
+function mayPostPass(config: Config, login: string, pass: { record_authors?: string[] }): boolean {
+  return (pass.record_authors ?? config.record_authors).includes(login);
+}
+
+/** A login that may post at least one optional pass and no pass the review needs. */
+function postsOnlyOptional(config: Config, login: string): boolean {
+  return !config.passes.some((pass) => pass.optional !== true && mayPostPass(config, login, pass)) &&
+    config.passes.some((pass) => pass.optional === true && mayPostPass(config, login, pass));
+}
+
 function countUnreadable(
   unreadable: UnreadableEvent[],
   attempts: Attempt[],
@@ -305,13 +321,13 @@ function countUnreadable(
   const open = config.passes.find((pass) => pass.optional !== true &&
     !attempts.some((attempt) => attempt.pass === pass.id && attempt.valid));
   const login = comment.user?.login ?? "";
-  const mayPost = (pass: { record_authors?: string[] }) => (pass.record_authors ?? config.record_authors).includes(login);
+  const mayPost = (pass: { record_authors?: string[] }) => mayPostPass(config, login, pass);
   // A record that names no pass counts against the first open pass only when its poster may post that pass.
   // An optional pass is never that pass: a record with no name was not written for a pass the review can do without.
   let target = open && mayPost(open) ? open.id : null;
   // A poster who may post only optional passes wrote for one of them, so the comment counts against that
   // pass, which `check` reports and no command refuses for.
-  if (target === null && !config.passes.some((pass) => pass.optional !== true && mayPost(pass))) {
+  if (target === null && postsOnlyOptional(config, login)) {
     target = config.passes.find((pass) => pass.optional === true && mayPost(pass))?.id ?? null;
   }
   unreadable.push({ commentUrl: comment.html_url, reason, target });

@@ -488,6 +488,69 @@ describe("a comment that names no pass, by a login that may post only the option
   });
 });
 
+describe("a complete record that mistypes the pass id, by a login that may post only the optional pass", () => {
+  const PLANNER = "planner-login";
+  const REVIEWER = "BeniCheni";
+  /** Layout one: the planner is the top-level author and plan inherits it, while every other pass names the reviewer. */
+  const topLevel = (configured: Config): Config => ({
+    ...configured,
+    record_authors: [PLANNER],
+    passes: configured.passes.map((pass) => pass.optional === true ? pass : { ...pass, record_authors: [REVIEWER] }),
+  });
+  /** Layout two: the reviewer is the top-level author and plan alone names the planner. */
+  const perPass = (configured: Config): Config => ({
+    ...configured,
+    record_authors: [REVIEWER],
+    passes: configured.passes.map((pass) => pass.optional === true ? { ...pass, record_authors: [PLANNER] } : pass),
+  });
+  const layouts: [string, (configured: Config) => Config][] = [["at the top level", topLevel], ["on the pass alone", perPass]];
+
+  for (const [layout, shape] of layouts) {
+    it(`counts against the optional pass when the planner is listed ${layout}, and no command refuses for it`, async () => {
+      const configured = shape(config({ withGate: true }));
+      const typo = comment(20, fenced({ ...plan(B, { posted_by: PLANNER }), pass: "plna" }), "2026-12-06T00:01:00Z", PLANNER);
+      const state = await loadReview(
+        graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments: [...comments(required()), typo] }), repo, 1, configured,
+      );
+      expect(state.orphans).toEqual([]);
+      const planned = state.passes.find(({ id }) => id === "plan")?.outcome;
+      expect(planned).toMatchObject({ kind: "rejected", reason: "pass plna is not configured" });
+      expect(fails(formatCheck(buildCheck(state)))).toEqual([expect.stringMatching(/^FAIL retries pass plan \S+ pass plna is not configured; /)]);
+      expect(buildStatus(state).next).toMatchObject({ step: "authorize" });
+      const down = authorizeGh(required(), JSON.parse(JSON.stringify(configured)) as unknown, B);
+      const get = down.get.bind(down);
+      const result = await authorize({
+        async get(path, options) {
+          const answer = await get(path, options);
+          return /\/issues\/1\/comments/.test(path) ? [...(answer as GhComment[]), typo] : answer;
+        },
+      }, repo, 1, { dryRun: true });
+      expect(result.ok, formatCheck(result.items)).toBe(true);
+    });
+
+    it(`does not refuse handoff when the planner is listed ${layout}`, async () => {
+      const configured = shape(kickoffConfig());
+      const typo = comment(20, fenced({ ...handoffPlan({ schema_version: "1.2", posted_by: PLANNER }), pass: "plna" }), "2026-11-14T00:01:00Z", PLANNER);
+      const plain = await buildHandoff(handoffGh(handoffRecords()), repo, 1, kickoffConfig());
+      expect(await buildHandoff(handoffGh(handoffRecords(), [typo]), repo, 1, configured)).toBe(plain);
+    });
+  }
+
+  it("still counts as an orphan for a login that may post a required pass, and for a review with no optional pass", async () => {
+    const typo = (login: string) => comment(20, fenced({ ...plan(B, { posted_by: login }), pass: "plna" }), "2026-12-06T00:01:00Z", login);
+    const shared = await loadReview(
+      graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments: [...comments(required()), typo(REVIEWER)] }),
+      repo, 1, config(),
+    );
+    expect(shared.orphans.map(({ reason }) => reason)).toEqual(["pass plna is not configured"]);
+    const none = await loadReview(
+      graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments: [...comments(required()), typo(REVIEWER)] }),
+      repo, 1, config({ plan: false }),
+    );
+    expect(none.orphans.map(({ reason }) => reason)).toEqual(["pass plna is not configured"]);
+  });
+});
+
 describe("configuration", () => {
   const base = () => JSON.parse(JSON.stringify(config({ plan: false }))) as Record<string, unknown> & { passes: Record<string, unknown>[] };
 
