@@ -99,7 +99,7 @@ fields use all 40 hex digits.
 
 | Command | What it does |
 | --- | --- |
-| `elenchus status <pr>` | Where the review stands: each pass's record, output commit and comment, the next step, and, once every pass is recorded, whether the head still equals the last recorded output. It compares the head with the records, so the step it names is the re-read a moved head needs when that comes first. `--json` for machines. |
+| `elenchus status <pr>` | Where the review stands: each pass's record, output commit and comment, the next step, and, once every pass that is not optional is recorded, whether the head still equals the last recorded output of those passes. It compares the head with the records, so the step it names is the re-read a moved head needs when that comes first. `--json` for machines. |
 | `elenchus check <pr>` | Every rule, below. Prints `ok`, or one `FAIL`, `UNVERIFIED` or `NOTICE` line per problem. |
 | `elenchus prep <pr> <pass> --seat-keychain-service <name> [route flags]` | Prepares the seat's clone for the next pass, at the expected commit, with its installs, a deny profile in the vendor's own format, a stamp of the route and a coverage manifest; then prints the line that launches it. `--root` moves the seats from `~/.elenchus/seats`. |
 | `elenchus authorize <pr> [--dry-run] [--base <ref>] [--app-keychain-service <name>]` | Checks completeness, configured blockers, allowed head changes and required CI checks, then posts the success status as the configured App. It serves a pull request whose base is the repository's default branch, or the one base `--base` names. Dry-run prints the decision. |
@@ -173,7 +173,9 @@ that pass unless an earlier step is still open.
 A same-SHA replacement under schema
 v1.2 must precede any standing
 record from a later configured pass that is not optional, except that a re-read's correction waits only for the
-later passes that recorded after that re-read. `authorize` reports accepted replacements
+later passes that recorded after that re-read. The order is the configured one, not the posting order, and it
+holds for an optional pass too: a pass listed before the passes the review needs, such as a planner's, takes no
+unmarked repeat once any of them has recorded, and a repeat that advances must be marked as a re-read. `authorize` reports accepted replacements
 with both comment IDs. People choose different vendors for the build and the cold review; that
 separation is a human review rule, not a configuration setting.
 
@@ -255,7 +257,10 @@ A pass can carry four more fields:
   table lists.
 - `optional` is `true` for a pass the review can go without, such as a planner's. It is never the
   first gap or the last pass, and `status`, `authorize`, `handoff` and the gate neither need its
-  record nor wait for it. A record it has is checked like any other (schema, route, the commits
+  record nor wait for it. The review is complete when every pass that is not optional has a
+  record, whether or not the optional pass has one, and its record earns its vendor no `handoff`
+  line or trailer. `authorize` and `handoff` read none of its record from the commit graph, so a read
+  that fails for it alone stops neither; `check` still reads it. A record it has is checked like any other (schema, route, the commits
   of a read-only seat, record authors, SHA order), and `check` reports a fault in it, but the
   fault refuses neither `authorize` nor `handoff`. The same holds for a comment by a login that
   may post only optional passes and names no pass the review knows. Its record is held to the
@@ -278,11 +283,13 @@ merges. A value that may begin with a dash goes in one entry with its flag, as i
 `--subject={merge_message}`. Handoff also refuses `handoff.merge_command`, the shell template
 earlier versions read, and names `merge_args` in its place; `status` and `check` still load a
 file that carries it. The rest of the list is the adopter's own. The body is one
-argument, as `{merge_message}` is for the subject. Each line names the configured
-pass, role and seat, followed by the standing record's runtime, model and effort. A re-read
+argument, as `{merge_message}` is for the subject. Each line names a configured pass that is not
+optional, with its role and seat, followed by the standing record's runtime, model and effort. A re-read
 uses the latest record and includes the number of valid records for that pass. A missing
 observation carries the request and its source. The trailers use the first configured author
-of each vendor with a PR commit or a standing record, in vendor order. Vendors with an
+of each vendor with a PR commit or a standing record of a pass that is not optional, in vendor order.
+A record of an optional pass earns its vendor neither a line nor a trailer, so a vendor whose only
+record is the planner's gets one only through a commit in the PR. Vendors with an
 empty authors list contribute no trailer.
 
 Elenchus folds runs of control characters in the record and changelog values to one space and refuses handoff templates or green commands that contain them.

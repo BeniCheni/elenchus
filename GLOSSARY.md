@@ -18,7 +18,8 @@ glossary names passes by their role, not their number.
 
 **Optional pass**:
 A **pass** that a **review** can go without. It is never the first gap, and no command needs or
-waits for its **seat record**. Its seat never writes (`read-only` or `none`). A record it has is checked like any other.
+waits for its **seat record**. Its seat never writes (`read-only` or `none`). A record it has is checked like any other,
+but earns its vendor no handoff line or trailer, and no command reads it from the commit graph except `check`.
 
 **Brief**:
 A pass in which the **lead** tells the next seat what to check. A brief for a **cold review**
@@ -114,7 +115,8 @@ output rather than exactly at it.
 An unmarked repeat of a pass at the same input and output commits, under schema v1.2, which
 replaces the **standing record** in its place and keeps every finding ID of that record. It is
 accepted only while no later configured pass that is not optional has a record, or, when it corrects a **re-read**,
-while no later pass has recorded after that re-read; after that, a repeat must be a **re-read**.
+while no later pass that is not optional has recorded after that re-read; after that, a repeat must be a **re-read**.
+The order is the configured one: an optional pass listed first cannot be corrected once any pass after it has recorded.
 
 **SHA chain**:
 The line of commits a review's records describe. Each pass starts from the commit where the
