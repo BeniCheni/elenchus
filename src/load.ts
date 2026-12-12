@@ -298,9 +298,16 @@ function countUnreadable(
 ): void {
   const open = config.passes.find((pass) => pass.optional !== true &&
     !attempts.some((attempt) => attempt.pass === pass.id && attempt.valid));
+  const login = comment.user?.login ?? "";
+  const mayPost = (pass: { record_authors?: string[] }) => (pass.record_authors ?? config.record_authors).includes(login);
   // A record that names no pass counts against the first open pass only when its poster may post that pass.
   // An optional pass is never that pass: a record with no name was not written for a pass the review can do without.
-  const target = open && (open.record_authors ?? config.record_authors).includes(comment.user?.login ?? "") ? open.id : null;
+  let target = open && mayPost(open) ? open.id : null;
+  // A poster who may post only optional passes wrote for one of them, so the comment counts against that
+  // pass, which `check` reports and no command refuses for.
+  if (target === null && !config.passes.some((pass) => pass.optional !== true && mayPost(pass))) {
+    target = config.passes.find((pass) => pass.optional === true && mayPost(pass))?.id ?? null;
+  }
   unreadable.push({ commentUrl: comment.html_url, reason, target });
   if (target === null) return;
   attempts.push(failedAttempt(comment, target, reason));

@@ -349,6 +349,59 @@ describe("authorize and handoff with an optional pass", () => {
   });
 });
 
+describe("a comment that names no pass, by a login that may post only the optional pass", () => {
+  const PLANNER = "planner-login";
+  const own = { record_authors: [PLANNER] };
+  const raw = (body: string) => `Transcribed for the test.\n\n\`\`\`json\n${body}\n\`\`\`\n`;
+  const unreadable: [string, string][] = [
+    ["broken JSON", raw("{ not json")],
+    ["a record with no pass", raw(JSON.stringify({ seat_record: 1 }))],
+    ["a schema-invalid record with a mistyped pass id", raw(JSON.stringify({ seat_record: 1, pass: "plna" }))],
+  ];
+
+  for (const [name, body] of unreadable) {
+    it(`${name} is reported against the optional pass, and neither authorize nor handoff refuses for it`, async () => {
+      const comments = [
+        ...required().map((record, index) => comment(index + 1, fenced(record), `2026-12-06T00:00:0${index}Z`)),
+        comment(20, body, "2026-12-06T00:01:00Z", PLANNER),
+      ];
+      const configured = config({ withGate: true, optionalFields: own });
+      const state = await loadReview(graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments }), repo, 1, configured);
+      expect(state.passes.find(({ id }) => id === "plan")?.outcome.kind).toBe("rejected");
+      // The comment is the optional pass's alone: nothing else in the check fails.
+      expect(fails(formatCheck(buildCheck(state))).every((line) => / pass plan /.test(line)), formatCheck(buildCheck(state))).toBe(true);
+      expect(formatCheck(buildCheck(state))).toMatch(/FAIL \w+ pass plan /);
+      const gh = authorizeGh(required(), configured, B);
+      const get = gh.get.bind(gh);
+      const withComment: GhClient = {
+        async get(path, options) {
+          const result = await get(path, options);
+          return /\/issues\/1\/comments/.test(path) ? [...(result as GhComment[]), comments.at(-1)!] : result;
+        },
+      };
+      const result = await authorize(withComment, repo, 1, { dryRun: true });
+      expect(result.ok, formatCheck(result.items)).toBe(true);
+    });
+  }
+
+  it("does not refuse handoff either", async () => {
+    const owning = kickoffConfig();
+    owning.passes[0] = { ...owning.passes[0]!, record_authors: [PLANNER] };
+    const plain = await buildHandoff(handoffGh(handoffRecords()), repo, 1, kickoffConfig());
+    for (const [, body] of unreadable) {
+      const extra = [comment(20, body, "2026-11-14T00:01:00Z", PLANNER)];
+      expect(await buildHandoff(handoffGh(handoffRecords(), extra), repo, 1, owning)).toBe(plain);
+    }
+  });
+
+  it("still refuses for a login that may post a required pass", async () => {
+    const records = required().map((record, index) => comment(index + 1, fenced(record), `2026-12-06T00:00:0${index}Z`));
+    const comments = [...records, comment(20, raw("{ not json"), "2026-12-06T00:01:00Z", "BeniCheni")];
+    const state = await loadReview(graphGh({ head: B, baseSha: Z, baseRef: "main", nodes, comments }), repo, 1, config({ optionalFields: own }));
+    expect(formatCheck(buildCheck(state))).toMatch(/FAIL schema https:\S+issuecomment-20 /);
+  });
+});
+
 describe("configuration", () => {
   const base = () => JSON.parse(JSON.stringify(config({ plan: false }))) as Record<string, unknown> & { passes: Record<string, unknown>[] };
 
@@ -467,9 +520,9 @@ function handoffSeat(pass: string, change: Partial<SeatRecord> = {}): SeatRecord
 const handoffRecords = () => ["0", "1", "1.5", "2", "2.5", "3", "exec"].map((pass) => handoffSeat(pass));
 const handoffPlan = (change: Partial<SeatRecord> = {}) => handoffSeat("plan", change);
 
-function handoffGh(records: SeatRecord[]): GhClient {
-  const comments = records.map((record, index) =>
-    comment(index + 1, fenced(record), `2026-11-14T00:00:${String(index).padStart(2, "0")}Z`));
+function handoffGh(records: SeatRecord[], extra: GhComment[] = []): GhClient {
+  const comments = [...records.map((record, index) =>
+    comment(index + 1, fenced(record), `2026-11-14T00:00:${String(index).padStart(2, "0")}Z`)), ...extra];
   const inner = graphGh({ head: HEAD, baseSha: BASE, comments, nodes: handoffNodes });
   const encoded = (text: string) => Buffer.from(text).toString("base64");
   return {
