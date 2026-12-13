@@ -14,7 +14,7 @@ lowers it.
 | --- | --- | --- | --- |
 | Docs | `README.md`, `GLOSSARY.md`, `LICENSE` | Claude Code, `claude-sonnet-5-5` | One cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
 | Code | Anything in neither other tier | Claude Code, `claude-fable-5-2` | One report-only cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
-| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. A pull request promoted to sensitive in the builder's second response skips the rebuttal brief and rebuttal (see Rounds). |
+| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling, and execution when one is due (see Rounds). A pull request promoted to sensitive in the builder's second response skips the rebuttal brief and rebuttal (see Rounds). |
 
 Claude builds every tier by default. Codex builds a pull request when Beni routes it there, as for
 the Codex runner, since no vendor reviews its own launcher. Cursor and Grok hold no seat; adding
@@ -23,7 +23,7 @@ one needs Beni's ruling.
 ## Budget
 
 Codex's quota is the scarcer of the two. When Claude builds, the default, Codex spends it only on
-the reads that independence needs, and spends its most capable model, `gpt-6.2-astra`, only on the
+the reads that independence needs, and spends its most capable model, `gpt-6.3-astra`, only on the
 cold review of a sensitive pull request. Claude's larger quota takes the build, the pre-read and
 the execution, and Claude's most capable model, `claude-fable-5-2`, builds every code and
 sensitive pull request by default (the Fable share below says when Beni starts one on
@@ -64,7 +64,7 @@ is the pass that re-reads the head when it moves.
 | Builder's check | Pre-read, before the brief, sensitive only; not a pass | Claude Code, a fresh session, `claude-opus-5-5`, `xhigh`; none when the builder runs on `claude-opus-5-5` | None: a Codex build gets no pre-read | None: wait or stop |
 | Lead | Brief (0) and rebuttal brief (1.5), sensitive only | Codex, `gpt-6.2-sol`, `high` | The Claude Planner, `claude-opus-5-5`, `high` | None: wait or stop |
 | Lead | Synthesis (2.5), sensitive only, re-read each round | Codex, a fresh session with `--sandbox read-only`, `gpt-6.2-sol`, `high` | Claude Code, a fresh session that writes nothing, `claude-opus-5-5`, `xhigh` | None: wait or stop |
-| Reviewer | Cold review (1), every tier | Codex, a fresh session: `gpt-6.2-astra` at `xhigh` on sensitive pull requests, `gpt-6.2-sol` at `high` otherwise | Claude Code, a fresh session: `claude-fable-5-2` at `xhigh` on sensitive pull requests, `claude-opus-5-5` at `high` on code and docs | None: wait or stop |
+| Reviewer | Cold review (1), every tier | Codex, a fresh session: `gpt-6.3-astra` at `xhigh` on sensitive pull requests, `gpt-6.2-sol` at `high` otherwise | Claude Code, a fresh session: `claude-fable-5-2` at `xhigh` on sensitive pull requests, `claude-opus-5-5` at `high` on code and docs | None: wait or stop |
 | Builder | The build, and the rebuttal (2) | Claude Code, by default: `claude-sonnet-5-5` at `high` on docs, `claude-fable-5-2` at `high` on code and sensitive pull requests, or `claude-opus-5-5` at `xhigh` when Beni starts one there (see the Fable share). The rebuttal runs on the build's model and effort, and a promoted pull request keeps them (see Independence). | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Executor | Execution (exec) | Claude Code, `claude-sonnet-5-5`, `high` | Codex, `gpt-6.2-sol`, `high` | None: wait or stop |
 | Maintainer | Ruling (3); every merge, release, version number and tag | Beni | Beni | n/a |
@@ -99,7 +99,10 @@ is still open goes to the maintainer's ruling, including a finding the builder c
 new commit; the maintainer may order another round. If the builder's second response raises a
 pull request to sensitive, the promoted head takes the pre-read if one is due, a sensitive brief
 and a fresh sensitive cold review, then goes straight to the synthesis and the maintainer's ruling,
-with no rebuttal brief and no third rebuttal.
+with no rebuttal brief and no third rebuttal. If the ruling leaves nothing to change before the
+merge, there is no execution pass, and the merge stays with the maintainer, Beni. A pull request
+whose release block comes from `handoff` still has the executor run one, because `handoff` refuses
+without an exec record.
 
 **Fallback.** No seat has a fallback model. A seat stopped by a usage limit waits for the reset
 and resumes on the same model and effort, and a writing seat pushes what is green before it
@@ -148,7 +151,8 @@ seat may hand wide read-only searches to `claude-haiku-5-5` subagents.
 
 ## Where this comes from
 
-Pins are as of 4 Dec 2026 (America/New_York), with the Planner's pins ruled on 11 Dec 2026.
+Pins are as of 4 Dec 2026 (America/New_York), with the Planner's pins and the sensitive cold
+review's Codex pin ruled on 11 Dec 2026.
 The table starts from the two-vendor roster in
 Kickoff's `docs/review-loop-proposal.md`, D7 as amended on 17 Nov 2026, read at `d7f7e6b`. All
 times are America/New_York.
@@ -209,7 +213,10 @@ the synthesis run on different models in fresh sessions, and the synthesis write
 vendor reviews its own launcher; a seat that yields to a usage limit resumes on the same model;
 `xhigh` is the cap. From Kickoff's README at `d7f7e6b`: only Beni lowers a tier.
 
-Beni ruled on 11 Dec 2026 that the Planner's briefs run at `high`.
+Beni ruled on 11 Dec 2026 that the Planner's briefs run at `high`. He ruled the same day that
+`gpt-6.3-astra` replaces `gpt-6.2-astra` on the sensitive cold review, at the same effort, `xhigh`.
+On 12 Dec 2026 he ruled that there is no execution pass when the ruling leaves nothing to change
+before the merge.
 
 Proposed by the builder, not ruled as such: that no seat falls back, which reads the 10:07:15 AM
 card "Claude to Opus; Codex stops" together with "Yield first; Opus at start" and D7's
