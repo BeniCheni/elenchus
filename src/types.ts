@@ -75,6 +75,11 @@ export type PassConfig = {
   record_authors?: string[];
   /** What this pass's record must name as its runtime and as its requested model and effort. */
   route?: PassRoute;
+  /**
+   * When true, the review never waits for this pass: it is never the first gap, and status, authorize,
+   * handoff and the gate neither need its record nor stop for it. A record it has is checked like any other.
+   */
+  optional?: boolean;
 };
 
 export type PassRoute = { runtimes?: string[]; models?: string[]; efforts?: string[] };
@@ -253,6 +258,8 @@ export type PassState = {
   id: string;
   role: string;
   seat: string;
+  /** Set from the pass's configuration when it is optional; absent otherwise. */
+  optional?: true;
   outcome: PassOutcome;
   outputIsAncestor: boolean | null;
   range: { commits: RangeCommit[]; error: string | null } | null;
@@ -294,6 +301,8 @@ export type StatusPass = {
   pass: string;
   role: string;
   seat: string;
+  /** Present only for an optional pass. */
+  optional?: true;
   state: "recorded" | "not_recorded" | "in_progress" | "rejected";
   output_sha: string | null;
   comment_url: string | null;

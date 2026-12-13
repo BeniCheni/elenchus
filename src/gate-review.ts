@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { GhClient } from "./gh.js";
-import { recordTimeline, rereadBoundary, UnresolvedSha } from "./load.js";
+import { recordTimeline, requiredPasses, rereadBoundary, UnresolvedSha } from "./load.js";
 import { diffTrees, readTree } from "./manifest.js";
 import { FULL_SHA, sameSha } from "./sha.js";
 import type { AllowedChanges, CheckItem, GhCompareCommit, ReviewState } from "./types.js";
@@ -35,7 +35,7 @@ export async function checkHead(gh: GhClient, state: ReviewState, forAuthorizati
 
 function reviewedBoundary(state: ReviewState) {
   const allowed = state.config.gate?.allowed_changes;
-  const lastPass = state.passes.at(-1);
+  const lastPass = requiredPasses(state.passes).at(-1);
   const last = lastPass?.outcome.kind === "recorded" ? lastPass.outcome.record : undefined;
   const boundary = allowed ? rereadBoundary(state.config, state.passes) : last;
   const changed = boundary !== undefined && !sameSha(state.head, boundary.output_sha);

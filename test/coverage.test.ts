@@ -164,6 +164,8 @@ describe("coverage rule", () => {
     delete raw.forbidden;
     delete raw.installs;
     delete raw.handoff;
+    // The optional planner pass needs a seat kind, which this configuration leaves out.
+    raw.passes = raw.passes.filter((pass) => pass.optional !== true);
     for (const pass of raw.passes) {
       delete pass.seat_kind;
       delete pass.coverage;

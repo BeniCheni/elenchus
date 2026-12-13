@@ -1,5 +1,5 @@
 import { vendorForRuntime } from "./config.js";
-import { postingOrder, recordTimeline } from "./load.js";
+import { postingOrder, recordTimeline, requiredPasses, timelineWith } from "./load.js";
 import { checkRuling } from "./ruling.js";
 import { sameSha } from "./sha.js";
 import type {
@@ -16,17 +16,20 @@ import type {
 
 /** `head` is what the head compare found past the reviewed boundary (gate-review's checkHeadChanges). */
 export function buildStatus(state: ReviewState, head: CheckItem[] = []): StatusView {
-  const firstOpen = state.passes.find((pass) => pass.outcome.kind !== "recorded");
+  // An optional pass is never the first gap, whatever it holds.
+  const firstOpen = requiredPasses(state.passes).find((pass) => pass.outcome.kind !== "recorded");
   const notices = state.notices.filter(({ rule }) => rule === "config" || rule === "record replacement");
   return {
     repo: state.repo,
     pr: state.pr,
     head: state.head,
     base: { ref: state.baseRef, sha: state.baseSha },
-    passes: state.passes.map((pass) => ({
+    // An optional pass with no record is nothing the review holds, so it is not listed.
+    passes: state.passes.filter((pass) => pass.optional !== true || pass.outcome.kind !== "absent").map((pass) => ({
       pass: pass.id,
       role: pass.role,
       seat: pass.seat,
+      ...(pass.optional === true ? { optional: true as const } : {}),
       state: passStateName(pass, state.inProgressPass),
       output_sha: pass.outcome.kind === "recorded" ? pass.outcome.record.output_sha : null,
       comment_url: commentOf(pass),
@@ -43,7 +46,7 @@ export function buildStatus(state: ReviewState, head: CheckItem[] = []): StatusV
 }
 
 function headNote(state: ReviewState): string | null {
-  if (state.passes.some((pass) => pass.outcome.kind !== "recorded")) return null;
+  if (requiredPasses(state.passes).some((pass) => pass.outcome.kind !== "recorded")) return null;
   const output = recordTimeline(state.passes).at(-1)?.record.output_sha;
   if (!output) return null;
   if (sameSha(state.head, output)) return `head equals last output_sha ${output}`;
@@ -70,7 +73,7 @@ function nextStep(state: ReviewState, firstOpen: PassState | undefined, head: Ch
   const past = state.passes.find(({ id }) => id === state.headPast?.pass);
   if (past && state.passes.indexOf(past) < usual.at) return named(past, headPastMessage(state));
   const reread = head.find(({ severity, rule }) => severity === "fail" && rule === "head");
-  const rereadId = state.config.gate?.allowed_changes?.reread_pass ?? state.passes.at(-1)?.id;
+  const rereadId = state.config.gate?.allowed_changes?.reread_pass ?? requiredPasses(state.passes).at(-1)?.id;
   const rereadPass = state.passes.find(({ id }) => id === rereadId);
   // A writing pass at work records first: its commits are what the re-read will read.
   if (reread && rereadPass && !usual.atWork && state.passes.indexOf(rereadPass) < usual.at) {
@@ -136,7 +139,7 @@ function openStep(state: ReviewState, firstOpen: PassState): StatusView["next"] 
   }
   if (firstOpen.id === state.inProgressPass) {
     const index = state.passes.findIndex((pass) => pass.id === firstOpen.id);
-    const previous = index > 0 ? state.passes[index - 1] : undefined;
+    const previous = requiredPasses(state.passes.slice(0, index)).at(-1);
     return {
       step: firstOpen.id,
       seat: firstOpen.seat,
@@ -175,7 +178,7 @@ export function buildCheck(state: ReviewState): CheckItem[] {
   for (const [index, pass] of state.passes.entries()) {
     if (pass.outcome.kind !== "recorded") continue;
     const original = pass.outcome.history[0]!;
-    const predecessor = state.passes[index - 1];
+    const predecessor = requiredPasses(state.passes.slice(0, index)).at(-1);
     if (predecessor?.outcome.kind === "recorded" && postingOrder(original, predecessor.outcome.history[0]!) < 0) {
       items.push({
         severity: "fail",
@@ -187,6 +190,7 @@ export function buildCheck(state: ReviewState): CheckItem[] {
     }
     for (const earlier of state.passes) {
       if (earlier.id === pass.id) break;
+      if (earlier.optional === true) continue;
       if (earlier.outcome.kind !== "recorded") {
         items.push({
           severity: "fail",
@@ -229,9 +233,10 @@ export function buildCheck(state: ReviewState): CheckItem[] {
   return items;
 }
 
-function checkChain(state: ReviewState, items: CheckItem[]): void {
-  const timeline = recordTimeline(state.passes);
+/** Each posting's input_sha is the output_sha of the one before it, unless it is a re-read; `only` limits which postings are held. */
+function checkOrder(timeline: RecordedPosting[], items: CheckItem[], only?: RecordedPosting[]): void {
   for (const [index, posting] of timeline.entries()) {
+    if (only && !only.includes(posting)) continue;
     const previous = timeline[index - 1]?.record;
     const record = posting.record;
     if (previous && !record.reread && !sameSha(record.input_sha, previous.output_sha)) {
@@ -243,6 +248,16 @@ function checkChain(state: ReviewState, items: CheckItem[]): void {
         message: `input_sha ${record.input_sha} is not the previous pass ${previous.pass}'s output_sha ${previous.output_sha}`,
       });
     }
+  }
+}
+
+function checkChain(state: ReviewState, items: CheckItem[]): void {
+  // The passes the review needs chain among themselves, so a record of an optional pass never
+  // breaks their chain. Each optional record is held to the records posted before it instead.
+  checkOrder(recordTimeline(state.passes), items);
+  for (const pass of state.passes) {
+    if (pass.optional !== true || pass.outcome.kind !== "recorded") continue;
+    checkOrder(timelineWith(state.passes, pass), items, pass.outcome.history);
   }
   for (const pass of state.passes) {
     if (pass.outcome.kind !== "recorded") continue;
@@ -428,7 +443,7 @@ function checkCarriedFindings(
 function checkEveryId(state: ReviewState, items: CheckItem[]): void {
   const flow = state.config.finding_flow;
   if (!flow?.carry_every_id) return;
-  const sources = state.passes
+  const sources = requiredPasses(state.passes)
     .flatMap(({ outcome }) => outcome.kind === "recorded" ? outcome.postings : [])
     .sort(postingOrder);
   const replaced = new Set(sources.flatMap(({ replaces }) => replaces === undefined ? [] : [replaces]));

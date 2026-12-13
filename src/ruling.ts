@@ -24,7 +24,8 @@ export function checkRuling(state: ReviewState): {
   const read = synthesis.history.at(-1) ?? synthesis.posting;
   for (const earlier of state.passes) {
     if (earlier.id === synthesisId) break;
-    if (earlier.outcome.kind === "recorded" && postingOrder(earlier.outcome.posting, read) > 0) {
+    // A record of an optional pass is no input the synthesis had to read.
+    if (earlier.optional !== true && earlier.outcome.kind === "recorded" && postingOrder(earlier.outcome.posting, read) > 0) {
       stale.push({
         severity: "fail", rule: "ruling", pass: synthesisId, comment: synthesis.commentUrl,
         message: `pass ${earlier.id} record ${earlier.outcome.commentUrl} was posted after the standing synthesis ${synthesis.commentUrl}; pass ${synthesisId} re-reads`,
