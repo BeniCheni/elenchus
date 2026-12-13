@@ -14,7 +14,7 @@ lowers it.
 | --- | --- | --- | --- |
 | Docs | `README.md`, `GLOSSARY.md`, `LICENSE` | Claude Code, `claude-sonnet-5-5` | One cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
 | Code | Anything in neither other tier | Claude Code, `claude-fable-5-2` | One report-only cold review by the other vendor, as the Reviewer row sets it. The builder fixes what it accepts, and the reviewer re-reads the fix commits. |
-| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling and execution. A pull request promoted to sensitive in the builder's second response skips the rebuttal brief and rebuttal (see Rounds). |
+| Sensitive | `src/**`, `schema/**`, `test/**`, `harness/**`, `examples/*.elenchus.json`, `.github/**`, `package.json`, `package-lock.json`, `AGENTS.md` | Claude Code, `claude-fable-5-2` | A pre-read when one is due (see the pre-read below), then every pass: brief, cold review, rebuttal brief, rebuttal, synthesis, ruling, and execution when one is due (see Rounds). A pull request promoted to sensitive in the builder's second response skips the rebuttal brief and rebuttal (see Rounds). |
 
 Claude builds every tier by default. Codex builds a pull request when Beni routes it there, as for
 the Codex runner, since no vendor reviews its own launcher. Cursor and Grok hold no seat; adding
@@ -99,7 +99,10 @@ is still open goes to the maintainer's ruling, including a finding the builder c
 new commit; the maintainer may order another round. If the builder's second response raises a
 pull request to sensitive, the promoted head takes the pre-read if one is due, a sensitive brief
 and a fresh sensitive cold review, then goes straight to the synthesis and the maintainer's ruling,
-with no rebuttal brief and no third rebuttal.
+with no rebuttal brief and no third rebuttal. If the ruling leaves nothing to change before the
+merge, there is no execution pass, and the merge stays with the maintainer, Beni. A pull request
+whose release block comes from `handoff` still has the executor run one, because `handoff` refuses
+without an exec record.
 
 **Fallback.** No seat has a fallback model. A seat stopped by a usage limit waits for the reset
 and resumes on the same model and effort, and a writing seat pushes what is green before it
@@ -212,6 +215,8 @@ vendor reviews its own launcher; a seat that yields to a usage limit resumes on 
 
 Beni ruled on 11 Dec 2026 that the Planner's briefs run at `high`. He ruled the same day that
 `gpt-6.3-astra` replaces `gpt-6.2-astra` on the sensitive cold review, at the same effort, `xhigh`.
+On 12 Dec 2026 he ruled that there is no execution pass when the ruling leaves nothing to change
+before the merge.
 
 Proposed by the builder, not ruled as such: that no seat falls back, which reads the 10:07:15 AM
 card "Claude to Opus; Codex stops" together with "Yield first; Opus at start" and D7's
