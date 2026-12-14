@@ -1347,6 +1347,13 @@ describe("13: no pull request chooses the configuration its status rests on by c
     ["does not say whether it is whole", { tree: [] }],
     ["holds no list", { truncated: false }],
     ["holds an entry with no name", { truncated: false, tree: [{ path: "README.md" }, { mode: "100644" }] }],
+    ["holds an entry whose name is empty", { truncated: false, tree: [{ path: "" }] }],
+    ["holds an empty name beside the file's own", { truncated: false, tree: [{ path: ".elenchus.json" }, { path: "" }] }],
+    ["holds an entry named .", { truncated: false, tree: [{ path: "README.md" }, { path: "." }] }],
+    ["holds an entry named ..", { truncated: false, tree: [{ path: "README.md" }, { path: ".." }] }],
+    ["holds a path below the root", { truncated: false, tree: [{ path: "README.md" }, { path: "docs/.elenchus.json" }] }],
+    ["holds a name that ends in a slash", { truncated: false, tree: [{ path: "README.md" }, { path: ".elenchus.json/" }] }],
+    ["holds a name with a NUL in it", { truncated: false, tree: [{ path: "README.md" }, { path: ".elenchus.json\0" }] }],
     ["holds an entry that is nothing", { truncated: false, tree: [null] }],
     ["is nothing", null],
   ])("stops when the list of the default branch's files %s", async (_, defaultTree) => {
@@ -1354,6 +1361,21 @@ describe("13: no pull request chooses the configuration its status rests on by c
     const error = await authorize(gh, repo, 1, { dryRun: true, base: "replay/main" }).catch((thrown: unknown) => thrown);
     expect(formatError(error)).toBe(cannotRead("GitHub returned no whole list of the commit's files"));
     expect(calls.at(-1)).toBe(`/repos/${repo}/git/trees/${defaultTip}`);
+  });
+
+  // The control for the names refused above: each of these is odd, and each is a name git allows.
+  it("reads a list whose names are odd but legal, and still finds the file by its own", async () => {
+    const entry = (name: string) => ({ path: name, mode: "100644", type: "blob", sha: "e".repeat(40) });
+    const odd = [" ", "...", ". ", "..json", "-", "back\\slash", "tab\there", "line\nbreak", ".elenchus.json ", "\u00e9"].map(entry);
+    const absent = world({ baseRef: "replay/main", defaultConfig: "absent", defaultTree: { truncated: false, tree: odd } });
+    expect(await authorize(absent.gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject(noConfiguration);
+    expect(absent.calls.at(-1)).toBe(`/repos/${repo}/git/trees/${defaultTip}`);
+    const present = world({
+      baseRef: "replay/main", defaultConfig: { gate: { context: "kickoff/360" } },
+      defaultTree: { truncated: false, tree: [...odd, entry(".elenchus.json")] },
+    });
+    expect(await authorize(present.gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject({ ok: false, items: [{ severity: "fail", rule: "base" }] });
+    expect(present.calls.at(-1)).toBe(`/repos/${repo}/contents/.elenchus.json?ref=${defaultTip}`);
   });
 
   it("finds the file by its whole name at the root of the list", async () => {

@@ -145,11 +145,13 @@ async function compareContexts(
   // read: gh prints "Not Found (HTTP 404)" for a response of another status whose body is shaped
   // for it. A file with no gate has no context to compare. A list that is not whole, a file that
   // is listed and cannot be read, and a gate that cannot be read as one each stop the comparison.
+  // A list holding a path that no entry of a root tree can have is not a whole list either: it
+  // would otherwise read as a tip with no .elenchus.json.
   let theirs: string | undefined;
   try {
     const root = await gh.get(`/repos/${repo}/git/trees/${sha}`) as { tree?: unknown; truncated?: unknown } | null;
     const names = Array.isArray(root?.tree) ? root.tree.map((entry: { path?: unknown } | null) => entry?.path) : null;
-    if (!names || root?.truncated !== false || names.some((name) => typeof name !== "string")) {
+    if (!names || root?.truncated !== false || !names.every(isEntryName)) {
       throw new Error("GitHub returned no whole list of the commit's files");
     }
     if (!names.includes(".elenchus.json")) return {
@@ -173,4 +175,13 @@ async function compareContexts(
       ? `gate context ${context} differs from ${theirs}, which ${where} posts`
       : `${where} names no gate context, so none was compared with ${context}`,
   };
+}
+
+/**
+ * Whether a path can be the name of an entry in a root tree. Git names no entry "", "." or "..",
+ * and no name holds "/" or NUL. Any other string is a name, however odd: a single space is one.
+ */
+function isEntryName(path: unknown): path is string {
+  return typeof path === "string" && path !== "" && path !== "." && path !== ".." &&
+    !path.includes("/") && !path.includes("\0");
 }
