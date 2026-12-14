@@ -120,8 +120,11 @@ The order is the configured one: an optional pass listed first cannot be correct
 after it, has recorded, except that a correction of its marked **re-read** waits only for those that recorded after that re-read.
 
 **SHA chain**:
-The line of commits a review's records describe. Each pass starts from the commit where the
-previous recorded pass ended, except a **re-read**, which may start later in the same history.
+The line of commits a review's records describe. A pass that is not optional starts from the commit
+where the previous record of a pass that is not optional ended. An optional pass's record is held to
+the record of that kind that stood when it was posted: it starts where the last one posted before it
+ended, and no other pass starts from an optional record. A **re-read** is the exception either way:
+it may start later in the same history.
 
 **Reviewed boundary**:
 The output commit of the **standing record** of the configured re-read pass, which exists from
