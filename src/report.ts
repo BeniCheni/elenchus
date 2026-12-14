@@ -179,7 +179,14 @@ export function buildCheck(state: ReviewState): CheckItem[] {
     if (pass.outcome.kind !== "recorded") continue;
     const original = pass.outcome.history[0]!;
     const predecessor = requiredPasses(state.passes.slice(0, index)).at(-1);
-    if (predecessor?.outcome.kind === "recorded" && postingOrder(original, predecessor.outcome.history[0]!) < 0) {
+    // The two kinds of pass part here. A pass the review needs is compared with the oldest posting its
+    // predecessor's history keeps, which a repeat with no schema_version trims to that repeat: when the
+    // predecessor is posted again at the same commit after this pass, this failure is the only line that
+    // shows it was redone. An optional pass is compared with the predecessor's first accepted posting
+    // (postings is in posting order), so a later repeat cannot fail a record that was posted in order.
+    const earlier = predecessor?.outcome.kind !== "recorded" ? undefined
+      : pass.optional === true ? predecessor.outcome.postings[0]! : predecessor.outcome.history[0]!;
+    if (predecessor && earlier && postingOrder(original, earlier) < 0) {
       items.push({
         severity: "fail",
         rule: "sequence",

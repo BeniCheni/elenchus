@@ -138,7 +138,7 @@ operator reads who posted each pass before allowing the key.
 
 | Rule | What it holds a record to |
 | --- | --- |
-| `sequence` | Earlier passes that are not optional have records posted in order. Re-reads retain the original pass position. |
+| `sequence` | Earlier passes that are not optional have records posted in order. Re-reads retain the original pass position. Among records without `schema_version`, a repeat of a pass takes that pass's position, so the next pass that is not optional, when it was recorded before the repeat, fails as posted before it; when the repeat is at the same commit, that failure is the only line that shows the earlier pass was redone. An optional pass is compared with the first accepted record of the pass that is not optional before it, so a later repeat of that pass does not fail an optional record that was posted in order. |
 | `schema` | The record validates against its declared version. |
 | `pass` | The record names a configured pass. |
 | `pr` | The record names the pull request it is posted on. |
