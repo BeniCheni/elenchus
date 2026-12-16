@@ -122,8 +122,8 @@ base's, compared without regard to case as GitHub compares contexts, and says in
 It reads whether the file is there from the tip's own list of files, never from a failed read, since `gh` can print
 `Not Found (HTTP 404)` for a response of another status. Only a whole list that does not name the file, or a file with
 no `gate`, counts as none: a failed read of the list or of the file, whatever status and words come with it, a list
-GitHub cut short, a list holding a path that no entry at the root of a commit can have (an empty one, `.`, `..`, or one
-with a `/` or a NUL in it), and a `gate` whose `context` is not a non-empty string each stop `authorize` with exit 2 and the cause.
+GitHub cut short, a list holding a path that is empty, `.` or `..`, or that has a `/` or a NUL in it, and a `gate`
+whose `context` is not a non-empty string each stop `authorize` with exit 2 and the cause.
 A ruleset on any other branch that requires the same context is not compared; give each base
 the operator serves a context of its own. The configuration is read at
 that base's tip when `authorize` runs. Its first line, `configuration: base <ref> <sha>`,

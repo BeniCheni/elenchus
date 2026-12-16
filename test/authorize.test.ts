@@ -1353,7 +1353,9 @@ describe("13: no pull request chooses the configuration its status rests on by c
     ["holds an entry named ..", { truncated: false, tree: [{ path: "README.md" }, { path: ".." }] }],
     ["holds a path below the root", { truncated: false, tree: [{ path: "README.md" }, { path: "docs/.elenchus.json" }] }],
     ["holds a name that ends in a slash", { truncated: false, tree: [{ path: "README.md" }, { path: ".elenchus.json/" }] }],
-    ["holds a name with a NUL in it", { truncated: false, tree: [{ path: "README.md" }, { path: ".elenchus.json\0" }] }],
+    ["holds a name that ends in a NUL", { truncated: false, tree: [{ path: "README.md" }, { path: ".elenchus.json\0" }] }],
+    ["holds a name with a NUL inside it", { truncated: false, tree: [{ path: "README.md" }, { path: ".elenchus\0.json" }] }],
+    ["holds a path that is a number", { truncated: false, tree: [{ path: "README.md" }, { path: 17 }] }],
     ["holds an entry that is nothing", { truncated: false, tree: [null] }],
     ["is nothing", null],
   ])("stops when the list of the default branch's files %s", async (_, defaultTree) => {
@@ -1366,7 +1368,7 @@ describe("13: no pull request chooses the configuration its status rests on by c
   // The control for the names refused above: each of these is odd, and each is a name git allows.
   it("reads a list whose names are odd but legal, and still finds the file by its own", async () => {
     const entry = (name: string) => ({ path: name, mode: "100644", type: "blob", sha: "e".repeat(40) });
-    const odd = [" ", "...", ". ", "..json", "-", "back\\slash", "tab\there", "line\nbreak", ".elenchus.json ", "\u00e9"].map(entry);
+    const odd = [" ", "...", ". ", "..json", "-", "back\\slash", "tab\there", "line\nbreak", ".elenchus.json ", "kickoff.elenchus.json", "\u00e9"].map(entry);
     const absent = world({ baseRef: "replay/main", defaultConfig: "absent", defaultTree: { truncated: false, tree: odd } });
     expect(await authorize(absent.gh, repo, 1, { dryRun: true, base: "replay/main" })).toMatchObject(noConfiguration);
     expect(absent.calls.at(-1)).toBe(`/repos/${repo}/git/trees/${defaultTip}`);

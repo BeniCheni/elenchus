@@ -178,8 +178,9 @@ async function compareContexts(
 }
 
 /**
- * Whether a path can be the name of an entry in a root tree. Git names no entry "", "." or "..",
- * and no name holds "/" or NUL. Any other string is a name, however odd: a single space is one.
+ * Whether a path can be the name of an entry in a root tree: no entry is named "", "." or "..",
+ * and no name holds "/" or NUL. Every other string passes, however odd, a single space included.
+ * That takes in ".git" and its like, which git also refuses to write: the file is looked for by its exact name.
  */
 function isEntryName(path: unknown): path is string {
   return typeof path === "string" && path !== "" && path !== "." && path !== ".." &&
