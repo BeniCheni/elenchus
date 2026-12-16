@@ -179,10 +179,10 @@ async function compareContexts(
 
 /**
  * Whether a path can be the name of an entry in a root tree: no entry is named "", "." or "..",
- * and no name holds "/" or NUL. Every other string passes, however odd, a single space included.
- * That takes in ".git" and its like, which git also refuses to write: the file is looked for by its exact name.
+ * none is named ".git" in any letter case, which git reserves, and no name holds "/" or NUL.
+ * Every other string passes, however odd, a single space and ".gitignore" included.
  */
 function isEntryName(path: unknown): path is string {
   return typeof path === "string" && path !== "" && path !== "." && path !== ".." &&
-    !path.includes("/") && !path.includes("\0");
+    path.toLowerCase() !== ".git" && !path.includes("/") && !path.includes("\0");
 }
