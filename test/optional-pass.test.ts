@@ -506,6 +506,13 @@ describe("the sequence rule after a pass is posted again with no schema_version"
     expect((await read(both, config({ plan: false }), A)).check).toBe("ok\n");
   });
 
+  it("leaves the next pass in order when the pass repeated before it is optional, and fails it when the review needs that pass", async () => {
+    const records = [legacy("0", A, A), legacy("1", A, A), legacy("1.5", A, A), legacy("2", A, A), legacy("1.5", A, A)];
+    const optional = shapeConfig({ passes: (passes) => { passes[2]!.optional = true; } });
+    expect((await read(records, optional, A)).check).toBe("ok\n");
+    expect((await read(records, shapeConfig(), A)).check).toBe(`${sequence("2", 4, "1.5")}\n`);
+  });
+
   it("fails the pass the review needs and not the optional one, when both were posted before the repeat", async () => {
     const records = [legacy("0", A, A), plan(A), legacy("1", A, A), legacy("0", A, A)];
     expect((await read(records, afterOne, A)).check).toBe(`${sequence("1", 3, "0")}\n`);
