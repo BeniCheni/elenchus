@@ -180,11 +180,12 @@ export function buildCheck(state: ReviewState): CheckItem[] {
     const original = pass.outcome.history[0]!;
     const needed = requiredPasses(state.passes.slice(0, index));
     // The two kinds of pass part here. A pass the review needs is compared with the oldest posting that the
-    // history of the one before it keeps, which a repeat with no schema_version trims to that repeat. When
-    // every record from that pass's first one on starts and ends at one commit, no SHA rule sees the repeat,
-    // and this failure is the only line that shows the pass was redone. An optional pass is compared with the
-    // first accepted posting (postings is in posting order) of every pass the review needs before it, so a
-    // later repeat of one of them neither fails a record posted in order nor hides one that was not.
+    // history of the one before it keeps. With no re-read, a repeat trims that history to itself when neither
+    // record has a schema_version; a correction keeps the position it replaces. When every record from that
+    // pass's first one on starts and ends at one commit, no SHA rule sees such a repeat, and this failure is
+    // the only line that shows the pass was redone. An optional pass is compared with the first accepted
+    // posting (postings is in posting order) of every pass the review needs before it, so a later repeat
+    // of one of them neither fails a record posted in order nor hides one that was not.
     const after = pass.optional === true
       ? needed.filter(({ outcome }) => outcome.kind === "recorded" && postingOrder(original, outcome.postings[0]!) < 0).at(-1)
       : needed.slice(-1).find(({ outcome }) => outcome.kind === "recorded" && postingOrder(original, outcome.history[0]!) < 0);

@@ -437,6 +437,21 @@ describe("an optional record is held to the required record in force when it was
     expect(placed.check).toContain("NOTICE record replacement pass 2 comment 4 replaces comment 2 at the same SHAs");
     expect(planFails(placed.check)).toEqual([]);
   });
+
+  it.each([
+    ["a legacy record corrects a v1.2 one", rec("1", A, A), legacy("1", A, A)],
+    ["a v1.2 record corrects a legacy one", legacy("1", A, A), rec("1", A, A)],
+    ["both records are v1.2", rec("1", A, A), rec("1", A, A)],
+  ])("holds a record to the last place in the line, not to a later correction of an earlier place: %s", async (_, first, correction) => {
+    // Pass 0 is read again at B after pass 1, and then pass 1's record at A is corrected. Pass 0 is still the last in the line.
+    const records = [rec("0", A, A), first, rec("0", B, B, [], { reread: true }), correction];
+    const notice = "NOTICE record replacement pass 1 comment 4 replaces comment 2 at the same SHAs";
+    const right = await read([...records, plan(B)], config({ plan: 2 }), B);
+    expect(right.check).toBe(`${notice}\n`);
+    expect(right.state.passes[1]!.outcome).toMatchObject({ postings: [{ id: 2 }, { id: 4 }], history: [{ id: 2 }] });
+    const wrong = await read([...records, plan(A)], config({ plan: 2 }), B);
+    expect(planFails(wrong.check)).toEqual([chain(A, "0", B)]);
+  });
 });
 
 describe("the sequence rule after a pass is posted again with no schema_version", () => {
