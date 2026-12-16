@@ -178,21 +178,23 @@ export function buildCheck(state: ReviewState): CheckItem[] {
   for (const [index, pass] of state.passes.entries()) {
     if (pass.outcome.kind !== "recorded") continue;
     const original = pass.outcome.history[0]!;
-    const predecessor = requiredPasses(state.passes.slice(0, index)).at(-1);
-    // The two kinds of pass part here. A pass the review needs is compared with the oldest posting its
-    // predecessor's history keeps, which a repeat with no schema_version trims to that repeat: when the
-    // predecessor is posted again at the same commit after this pass, this failure is the only line that
-    // shows it was redone. An optional pass is compared with the predecessor's first accepted posting
-    // (postings is in posting order), so a later repeat cannot fail a record that was posted in order.
-    const earlier = predecessor?.outcome.kind !== "recorded" ? undefined
-      : pass.optional === true ? predecessor.outcome.postings[0]! : predecessor.outcome.history[0]!;
-    if (predecessor && earlier && postingOrder(original, earlier) < 0) {
+    const needed = requiredPasses(state.passes.slice(0, index));
+    // The two kinds of pass part here. A pass the review needs is compared with the oldest posting that the
+    // history of the one before it keeps, which a repeat with no schema_version trims to that repeat. When
+    // every record from that pass's first one on starts and ends at one commit, no SHA rule sees the repeat,
+    // and this failure is the only line that shows the pass was redone. An optional pass is compared with the
+    // first accepted posting (postings is in posting order) of every pass the review needs before it, so a
+    // later repeat of one of them neither fails a record posted in order nor hides one that was not.
+    const after = pass.optional === true
+      ? needed.filter(({ outcome }) => outcome.kind === "recorded" && postingOrder(original, outcome.postings[0]!) < 0).at(-1)
+      : needed.slice(-1).find(({ outcome }) => outcome.kind === "recorded" && postingOrder(original, outcome.history[0]!) < 0);
+    if (after) {
       items.push({
         severity: "fail",
         rule: "sequence",
         pass: pass.id,
         comment: original.commentUrl,
-        message: `posted before pass ${predecessor.id}`,
+        message: `posted before pass ${after.id}`,
       });
     }
     for (const earlier of state.passes) {

@@ -460,6 +460,32 @@ describe("the sequence rule after a pass is posted again with no schema_version"
     expect((await read([...early, legacy("0", B, B)], afterOne, B)).check).toBe(`${sequence("plan", 1, "0")}\n`);
   });
 
+  it("fails an optional record posted before any earlier pass the review needs, though a later repeat puts those passes in order", async () => {
+    // Pass 1 is posted first, then the plan, then pass 0. Only the plan is still out of order once pass 1 is repeated.
+    const early = [legacy("1", A, A), plan(A), legacy("0", A, A)];
+    expect((await read(early, afterTwo, A)).check).toBe(`${sequence("1", 1, "0")}\n${sequence("plan", 2, "0")}\n`);
+    expect((await read([...early, legacy("1", A, A)], afterTwo, A)).check).toBe(`${sequence("plan", 2, "0")}\n`);
+    const moved = [legacy("1", A, A), plan(A), legacy("0", B, B), legacy("1", B, B)];
+    expect((await read(moved, afterTwo, B)).check).toBe(`${sequence("plan", 2, "0")}\n`);
+  });
+
+  it("names the last of the passes an optional record was posted before, in one line", async () => {
+    expect((await read([plan(A), legacy("0", A, A), legacy("1", A, A)], afterTwo, A)).check).toBe(`${sequence("plan", 1, "1")}\n`);
+  });
+
+  it("does not fail an optional record when a legacy record corrects a v1.2 record of the pass before it", async () => {
+    expect((await read([rec("0", A, A), plan(A), legacy("0", A, A)], afterOne, A)).check)
+      .toBe(`NOTICE record replacement pass 0 comment 3 replaces comment 1 at the same SHAs\n`);
+  });
+
+  it("gives an optional pass the position of its own repeat, as for any pass", async () => {
+    // Only a pass whose id the v1.1 schema knows can be repeated without a schema_version.
+    const configured = shapeConfig({ passes: (passes) => { passes[2]!.optional = true; } });
+    const early = [legacy("0", A, A), legacy("1.5", A, A), legacy("1", A, A)];
+    expect((await read(early, configured, A)).check).toBe(`${sequence("1.5", 2, "1")}\n`);
+    expect((await read([...early, legacy("1.5", A, A)], configured, A)).check).toBe("ok\n");
+  });
+
   // The rule for a pass the review needs is kept on purpose. When pass 0 is posted again at the same
   // commit after pass 1, no SHA moves, and this failure is the only line that shows pass 0 was redone.
   it("keeps failing a pass the review needs when the pass before it is posted again after it", async () => {
@@ -469,6 +495,15 @@ describe("the sequence rule after a pass is posted again with no schema_version"
       expect((await read(redone, configured, A)).check).toBe(`${sequence("1", 2, "0")}\n`);
       expect((await read(moved, configured, B)).check).toBe(`${sequence("1", 2, "0")}\n${chain("0", 3, B, "1", A)}\n`);
     }
+  });
+
+  it("shows a repeat by its SHAs too once a later pass has written, and not at all once the next pass is repeated", async () => {
+    const written = [legacy("0", A, A), legacy("1", A, A), legacy("1.5", A, A), legacy("2", A, B), legacy("0", A, A)];
+    expect(fails((await read(written, config({ plan: false }), B)).check)).toEqual([
+      sequence("1", 2, "0"), chain("0", 5, A, "2", B), expect.stringMatching(/^FAIL head head b{40} is past the last record's output_sha a{40} /),
+    ]);
+    const both = [legacy("0", A, A), legacy("1", A, A), legacy("0", A, A), legacy("1", A, A)];
+    expect((await read(both, config({ plan: false }), A)).check).toBe("ok\n");
   });
 
   it("fails the pass the review needs and not the optional one, when both were posted before the repeat", async () => {
