@@ -124,7 +124,9 @@ The line of commits a review's records describe. A pass that is not optional sta
 where the previous record of a pass that is not optional ended. An optional pass's record is held to
 the record of that kind that stood when it was posted: it starts where the last one posted before it
 ended, and no other pass starts from an optional record. A **re-read** is the exception either way:
-it may start later in the same history.
+it may start later in the same history. When a pass that is not optional is repeated without
+`schema_version`, the line from one such pass to the next keeps only the latest of those records, at
+the place where it was posted.
 
 **Reviewed boundary**:
 The output commit of the **standing record** of the configured re-read pass, which exists from
