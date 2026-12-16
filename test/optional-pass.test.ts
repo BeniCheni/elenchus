@@ -9,7 +9,7 @@ import { loadReview } from "../src/load.js";
 import { buildCheck, buildStatus } from "../src/report.js";
 import type { Config, GhComment, SeatRecord } from "../src/types.js";
 import { comment, fenced, graphGh, kickoffConfig, type Node } from "./graph.js";
-import { A, B, C, CLAUDE, Z, comments, nodes, rec, review, roundOne, shapeConfig, type RawPass } from "./kickoff-shape.js";
+import { A, B, C, CLAUDE, Z, comments, nodes, rec, review, roundOne, shapeConfig, url, type RawPass } from "./kickoff-shape.js";
 
 const repo = "BeniCheni/elenchus";
 const PLAN: RawPass = { id: "plan", role: "planning", seat: "PM", seat_kind: "read-only", coverage: false, optional: true };
@@ -396,13 +396,14 @@ describe("a correction of an optional record follows the configured order", () =
   });
 });
 
+/** A record from before schema v1.2: a repeat of it at new SHAs needs no re-read, and the latest one stands. */
+const legacy = (pass: string, input: string, output: string): SeatRecord => {
+  const record = rec(pass, input, output);
+  delete (record as { schema_version?: string }).schema_version;
+  return record;
+};
+
 describe("an optional record is held to the required record in force when it was posted", () => {
-  /** A record from before schema v1.2: a repeat of it at new SHAs needs no re-read, and the latest one stands. */
-  const legacy = (pass: string, input: string, output: string): SeatRecord => {
-    const record = rec(pass, input, output);
-    delete (record as { schema_version?: string }).schema_version;
-    return record;
-  };
   const planFails = (check: string) => fails(check).filter((line) => / pass plan /.test(line));
   const chain = (input: string, previous: string, output: string) => expect.stringMatching(
     new RegExp(`^FAIL sha-chain pass plan \\S+ input_sha ${input} is not the previous pass ${previous}'s output_sha ${output}$`),
@@ -435,6 +436,127 @@ describe("an optional record is held to the required record in force when it was
     const placed = await read(records, config(), B);
     expect(placed.check).toContain("NOTICE record replacement pass 2 comment 4 replaces comment 2 at the same SHAs");
     expect(planFails(placed.check)).toEqual([]);
+  });
+
+  it.each([
+    ["a legacy record corrects a v1.2 one", rec("1", A, A), legacy("1", A, A)],
+    ["a v1.2 record corrects a legacy one", legacy("1", A, A), rec("1", A, A)],
+    ["both records are v1.2", rec("1", A, A), rec("1", A, A)],
+  ])("holds a record to the last place in the line, not to a later correction of an earlier place: %s", async (_, first, correction) => {
+    // Pass 0 is read again at B after pass 1, and then pass 1's record at A is corrected. Pass 0 is still the last in the line.
+    const records = [rec("0", A, A), first, rec("0", B, B, [], { reread: true }), correction];
+    const notice = "NOTICE record replacement pass 1 comment 4 replaces comment 2 at the same SHAs";
+    const right = await read([...records, plan(B)], config({ plan: 2 }), B);
+    expect(right.check).toBe(`${notice}\n`);
+    expect(right.state.passes[1]!.outcome).toMatchObject({ postings: [{ id: 2 }, { id: 4 }], history: [{ id: 2 }] });
+    const wrong = await read([...records, plan(A)], config({ plan: 2 }), B);
+    expect(planFails(wrong.check)).toEqual([chain(A, "0", B)]);
+  });
+});
+
+describe("the sequence rule after a pass is posted again with no schema_version", () => {
+  const sequence = (pass: string, id: number, before: string) => `FAIL sequence pass ${pass} ${url(id)} posted before pass ${before}`;
+  const chain = (pass: string, id: number, input: string, previous: string, output: string) =>
+    `FAIL sha-chain pass ${pass} ${url(id)} input_sha ${input} is not the previous pass ${previous}'s output_sha ${output}`;
+  /** The planner pass listed after pass 0, and after passes 0 and 1. */
+  const [afterOne, afterTwo] = [config({ plan: 1 }), config({ plan: 2 })];
+
+  it("does not fail an optional record posted after the first record of the pass before it", async () => {
+    const inOrder = [legacy("0", A, A), plan(A)];
+    expect((await read(inOrder, afterOne, A)).check).toBe("ok\n");
+    // Pass 0 is posted again, at a new commit and at the same one. Its history keeps only the repeat.
+    expect((await read([...inOrder, legacy("0", B, B)], afterOne, B)).check).toBe("ok\n");
+    expect((await read([...inOrder, legacy("0", A, A)], afterOne, A)).check).toBe("ok\n");
+  });
+
+  it("still fails an optional record that was posted before the pass before it, with or without a repeat of that pass", async () => {
+    const early = [plan(A), legacy("0", A, A)];
+    expect((await read(early, afterOne, A)).check).toBe(`${sequence("plan", 1, "0")}\n`);
+    expect((await read([...early, legacy("0", B, B)], afterOne, B)).check).toBe(`${sequence("plan", 1, "0")}\n`);
+  });
+
+  it("fails an optional record posted before any earlier pass the review needs, though a later repeat puts those passes in order", async () => {
+    // Pass 1 is posted first, then the plan, then pass 0. Only the plan is still out of order once pass 1 is repeated.
+    const early = [legacy("1", A, A), plan(A), legacy("0", A, A)];
+    expect((await read(early, afterTwo, A)).check).toBe(`${sequence("1", 1, "0")}\n${sequence("plan", 2, "0")}\n`);
+    expect((await read([...early, legacy("1", A, A)], afterTwo, A)).check).toBe(`${sequence("plan", 2, "0")}\n`);
+    const moved = [legacy("1", A, A), plan(A), legacy("0", B, B), legacy("1", B, B)];
+    expect((await read(moved, afterTwo, B)).check).toBe(`${sequence("plan", 2, "0")}\n`);
+  });
+
+  it("names the last of the passes an optional record was posted before, in one line", async () => {
+    expect((await read([plan(A), legacy("0", A, A), legacy("1", A, A)], afterTwo, A)).check).toBe(`${sequence("plan", 1, "1")}\n`);
+  });
+
+  it("does not fail an optional record when a legacy record corrects a v1.2 record of the pass before it", async () => {
+    expect((await read([rec("0", A, A), plan(A), legacy("0", A, A)], afterOne, A)).check)
+      .toBe(`NOTICE record replacement pass 0 comment 3 replaces comment 1 at the same SHAs\n`);
+  });
+
+  it("gives an optional pass the position of its own repeat, as for any pass", async () => {
+    // Only a pass whose id the v1.1 schema knows can be repeated without a schema_version.
+    const configured = shapeConfig({ passes: (passes) => { passes[2]!.optional = true; } });
+    const early = [legacy("0", A, A), legacy("1.5", A, A), legacy("1", A, A)];
+    expect((await read(early, configured, A)).check).toBe(`${sequence("1.5", 2, "1")}\n`);
+    expect((await read([...early, legacy("1.5", A, A)], configured, A)).check).toBe("ok\n");
+  });
+
+  // The rule for a pass the review needs is kept on purpose. When pass 0 is posted again at the same
+  // commit after pass 1, no SHA moves, and this failure is the only line that shows pass 0 was redone.
+  it("keeps failing a pass the review needs when the pass before it is posted again after it", async () => {
+    const redone = [legacy("0", A, A), legacy("1", A, A), legacy("0", A, A)];
+    const moved = [legacy("0", A, A), legacy("1", A, A), legacy("0", B, B)];
+    for (const configured of [config({ plan: false }), config(), afterOne, afterTwo]) {
+      expect((await read(redone, configured, A)).check).toBe(`${sequence("1", 2, "0")}\n`);
+      expect((await read(moved, configured, B)).check).toBe(`${sequence("1", 2, "0")}\n${chain("0", 3, B, "1", A)}\n`);
+    }
+  });
+
+  it("shows a repeat by its SHAs too once a later pass has written, and not at all once the next pass is repeated", async () => {
+    const written = [legacy("0", A, A), legacy("1", A, A), legacy("1.5", A, A), legacy("2", A, B), legacy("0", A, A)];
+    expect(fails((await read(written, config({ plan: false }), B)).check)).toEqual([
+      sequence("1", 2, "0"), chain("0", 5, A, "2", B), expect.stringMatching(/^FAIL head head b{40} is past the last record's output_sha a{40} /),
+    ]);
+    const both = [legacy("0", A, A), legacy("1", A, A), legacy("0", A, A), legacy("1", A, A)];
+    expect((await read(both, config({ plan: false }), A)).check).toBe("ok\n");
+  });
+
+  it("shows a repeat of pass 0 as a head past the last record only while a pass that does not write is next", async () => {
+    const written = [legacy("0", A, A), legacy("1", A, A), legacy("1.5", A, A), legacy("2", A, B)];
+    const pending = await read([...written, legacy("2.5", B, B), legacy("0", A, A)], config({ plan: false }), B);
+    expect(fails(pending.check)).toEqual([
+      sequence("1", 2, "0"), chain("0", 6, A, "2.5", B), expect.stringMatching(/^FAIL head head b{40} is past .* pass 3 does not write/),
+    ]);
+    // Every pass is recorded, so none is next, and the same repeat leaves the first two lines alone.
+    const complete = await read([...written, legacy("2.5", B, B), legacy("3", B, B), legacy("0", A, A)], config({ plan: false }), B);
+    expect(complete.check).toBe(`${sequence("1", 2, "0")}\n${chain("0", 7, A, "3", B)}\n`);
+    expect(await checkHead(complete.gh, complete.state)).toEqual([]);
+  });
+
+  it("leaves the next pass in order when the pass repeated before it is optional, and fails it when the review needs that pass", async () => {
+    const records = [legacy("0", A, A), legacy("1", A, A), legacy("1.5", A, A), legacy("2", A, A), legacy("1.5", A, A)];
+    const optional = shapeConfig({ passes: (passes) => { passes[2]!.optional = true; } });
+    expect((await read(records, optional, A)).check).toBe("ok\n");
+    expect((await read(records, shapeConfig(), A)).check).toBe(`${sequence("2", 4, "1.5")}\n`);
+  });
+
+  it("fails the pass the review needs and not the optional one, when both were posted before the repeat", async () => {
+    const records = [legacy("0", A, A), plan(A), legacy("1", A, A), legacy("0", A, A)];
+    expect((await read(records, afterOne, A)).check).toBe(`${sequence("1", 3, "0")}\n`);
+  });
+
+  it("reads an optional pass listed after two passes against the first record of the second, whose repeat keeps its own failure", async () => {
+    const inOrder = [legacy("0", A, A), legacy("1", A, A), plan(A)];
+    expect((await read(inOrder, afterTwo, A)).check).toBe("ok\n");
+    expect((await read([...inOrder, legacy("1", A, A)], afterTwo, A)).check).toBe("ok\n");
+    expect((await read([...inOrder, legacy("1", B, B)], afterTwo, B)).check).toBe(`${chain("1", 4, B, "0", A)}\n`);
+  });
+
+  it("still fails an optional pass listed after two passes that was posted before the second, beside the repeat's own failure", async () => {
+    const early = [legacy("0", A, A), plan(A), legacy("1", A, A)];
+    expect((await read(early, afterTwo, A)).check).toBe(`${sequence("plan", 2, "1")}\n`);
+    expect((await read([...early, legacy("1", B, B)], afterTwo, B)).check)
+      .toBe(`${sequence("plan", 2, "1")}\n${chain("1", 4, B, "0", A)}\n`);
   });
 });
 

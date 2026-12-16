@@ -112,16 +112,23 @@ advances from that pass's earlier output, and its input may start after the prev
 output rather than exactly at it.
 
 **Correction**:
-An unmarked repeat of a pass at the same input and output commits, under schema v1.2, which
-replaces the **standing record** in its place and keeps every finding ID of that record. It is
-accepted only while no later configured pass that is not optional has a record, or, when it corrects a **re-read**,
+An unmarked repeat of a pass at the same input and output commits, where at least one of the two
+records is under schema v1.2, which replaces the **standing record** in its place and keeps every
+finding ID of that record. It is accepted only while no later configured pass that is not optional has a record, or, when it corrects a **re-read**,
 while no later pass that is not optional has recorded after that re-read; after that, a repeat must be a **re-read**.
 The order is the configured one: an optional pass listed first cannot be corrected once a pass that is not optional, listed
 after it, has recorded, except that a correction of its marked **re-read** waits only for those that recorded after that re-read.
 
 **SHA chain**:
-The line of commits a review's records describe. Each pass starts from the commit where the
-previous recorded pass ended, except a **re-read**, which may start later in the same history.
+The line of commits a review's records describe. A pass that is not optional starts from the commit
+where the previous record of a pass that is not optional ended. An optional pass's record is held to
+the record of that kind that was last in the line when it was posted: it starts where that one
+ended, and no other pass starts from an optional record. A **re-read** is the exception either way:
+it may start later in the same history. A record's place in the line is where it was posted, but a
+**correction** keeps the place of the record it replaces, so correcting an earlier record does not
+make it the last. When a pass that is not optional has no re-read and is repeated, and neither record
+has a `schema_version`, the line from one such pass to the next keeps only the latest of those
+records, at the place where it was posted.
 
 **Reviewed boundary**:
 The output commit of the **standing record** of the configured re-read pass, which exists from

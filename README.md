@@ -122,7 +122,8 @@ base's, compared without regard to case as GitHub compares contexts, and says in
 It reads whether the file is there from the tip's own list of files, never from a failed read, since `gh` can print
 `Not Found (HTTP 404)` for a response of another status. Only a whole list that does not name the file, or a file with
 no `gate`, counts as none: a failed read of the list or of the file, whatever status and words come with it, a list
-GitHub cut short, and a `gate` whose `context` is not a non-empty string each stop `authorize` with exit 2 and the cause.
+GitHub cut short, a list holding a path that is empty, `.`, `..` or `.git` in any letter case, or that has a `/` or a NUL in it, and a `gate`
+whose `context` is not a non-empty string each stop `authorize` with exit 2 and the cause.
 A ruleset on any other branch that requires the same context is not compared; give each base
 the operator serves a context of its own. The configuration is read at
 that base's tip when `authorize` runs. Its first line, `configuration: base <ref> <sha>`,
@@ -137,7 +138,7 @@ operator reads who posted each pass before allowing the key.
 
 | Rule | What it holds a record to |
 | --- | --- |
-| `sequence` | Earlier passes that are not optional have records posted in order. Re-reads retain the original pass position. |
+| `sequence` | Earlier passes that are not optional have records posted in order. Re-reads retain the original pass position. Among records without `schema_version`, a repeat of a pass takes that pass's position. When the repeated pass is not optional, the next pass that is not optional then fails as posted before it, if it was recorded before the repeat and not repeated the same way since. When every record from that repeated pass's first one on starts and ends at one commit, that failure is the only line that shows the pass was redone. A repeat of an optional pass changes no other pass's order. An optional pass is compared with the first accepted record of every earlier pass that is not optional, so a later repeat of one of them does not change whether the optional record was posted in order. |
 | `schema` | The record validates against its declared version. |
 | `pass` | The record names a configured pass. |
 | `pr` | The record names the pull request it is posted on. |
