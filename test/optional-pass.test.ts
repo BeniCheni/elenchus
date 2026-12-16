@@ -521,6 +521,18 @@ describe("the sequence rule after a pass is posted again with no schema_version"
     expect((await read(both, config({ plan: false }), A)).check).toBe("ok\n");
   });
 
+  it("shows a repeat of pass 0 as a head past the last record only while a pass that does not write is next", async () => {
+    const written = [legacy("0", A, A), legacy("1", A, A), legacy("1.5", A, A), legacy("2", A, B)];
+    const pending = await read([...written, legacy("2.5", B, B), legacy("0", A, A)], config({ plan: false }), B);
+    expect(fails(pending.check)).toEqual([
+      sequence("1", 2, "0"), chain("0", 6, A, "2.5", B), expect.stringMatching(/^FAIL head head b{40} is past .* pass 3 does not write/),
+    ]);
+    // Every pass is recorded, so none is next, and the same repeat leaves the first two lines alone.
+    const complete = await read([...written, legacy("2.5", B, B), legacy("3", B, B), legacy("0", A, A)], config({ plan: false }), B);
+    expect(complete.check).toBe(`${sequence("1", 2, "0")}\n${chain("0", 7, A, "3", B)}\n`);
+    expect(await checkHead(complete.gh, complete.state)).toEqual([]);
+  });
+
   it("leaves the next pass in order when the pass repeated before it is optional, and fails it when the review needs that pass", async () => {
     const records = [legacy("0", A, A), legacy("1", A, A), legacy("1.5", A, A), legacy("2", A, A), legacy("1.5", A, A)];
     const optional = shapeConfig({ passes: (passes) => { passes[2]!.optional = true; } });
